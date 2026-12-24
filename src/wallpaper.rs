@@ -2,8 +2,8 @@
 //! and Windows Media Foundation video decoding.
 
 use crate::desktop_host::{
-    attach_wallpaper_window, check_pause_reason, probe_desktop_host, restore_desktop_wallpaper,
-    PauseReason,
+    PauseReason, attach_wallpaper_window, check_pause_reason, probe_desktop_host,
+    restore_desktop_wallpaper,
 };
 use crate::win32::*;
 use std::ffi::c_void;
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WallpaperConfig {
     pub enabled: bool,
     pub active: String,
@@ -220,12 +220,23 @@ impl WallpaperManager {
         }
     }
 
+    /// Saves and publishes the config. Media reloads only if `enabled` or `active`
+    /// changed; the worker picks up every other setting live.
     pub fn sync_config(&mut self) {
+        self.publish_config(false);
+    }
+
+    fn publish_config(&mut self, force_reload: bool) {
         let _ = save_wallpaper_config(&self.wallpapers_dir.join("wallpaper.ini"), &self.config);
         if let Ok(mut g) = self.shared_cfg.lock() {
+            let reload = force_reload
+                || g.0.enabled != self.config.enabled
+                || g.0.active != self.config.active;
             g.0 = self.config.clone();
             g.1 = self.user_paused;
-            g.2 = g.2.wrapping_add(1);
+            if reload {
+                g.2 = g.2.wrapping_add(1);
+            }
         }
     }
 
@@ -233,7 +244,8 @@ impl WallpaperManager {
         self.config.active = name.to_string();
         self.config.enabled = true;
         self.user_paused = false;
-        self.sync_config();
+        // Picking a wallpaper always reloads it, even if it is already the active one.
+        self.publish_config(true);
     }
 
     pub fn toggle_enabled(&mut self) {
@@ -243,7 +255,11 @@ impl WallpaperManager {
 
     pub fn toggle_pause(&mut self) {
         self.user_paused = !self.user_paused;
-        self.sync_config();
+        // Publish only the pause flag. Leaving the generation alone keeps the decoder,
+        // video surface and playback position alive.
+        if let Ok(mut g) = self.shared_cfg.lock() {
+            g.1 = self.user_paused;
+        }
     }
 
     pub fn current_pause_reason(&self) -> PauseReason {
@@ -270,22 +286,32 @@ impl Drop for WallpaperManager {
 const D3D_DRIVER_TYPE_HARDWARE: i32 = 1;
 const D3D11_SDK_VERSION: UINT = 7;
 const D3D11_CREATE_DEVICE_BGRA_SUPPORT: UINT = 0x20;
+const DXGI_FORMAT_R8G8_UNORM: UINT = 49;
+const DXGI_FORMAT_R8_UNORM: UINT = 61;
 const DXGI_FORMAT_B8G8R8A8_UNORM: UINT = 87;
 const DXGI_FORMAT_B8G8R8X8_UNORM: UINT = 88;
+const DXGI_FORMAT_NV12: UINT = 103;
 const DXGI_USAGE_RENDER_TARGET_OUTPUT: UINT = 0x20;
 const DXGI_SCALING_STRETCH: i32 = 0;
 const DXGI_SWAP_EFFECT_FLIP_DISCARD: i32 = 4;
 const DXGI_ALPHA_MODE_IGNORE: i32 = 3;
 const D3D11_USAGE_DEFAULT: i32 = 0;
 const D3D11_USAGE_DYNAMIC: i32 = 2;
+const D3D11_USAGE_STAGING: i32 = 3;
 const D3D11_BIND_SHADER_RESOURCE: UINT = 0x8;
 const D3D11_BIND_CONSTANT_BUFFER: UINT = 0x4;
 const D3D11_CPU_ACCESS_WRITE: UINT = 0x10000;
+const D3D11_MAP_WRITE: i32 = 2;
 const D3D11_MAP_WRITE_DISCARD: i32 = 4;
+const D3D11_SRV_DIMENSION_TEXTURE2D: i32 = 4;
 const D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST: i32 = 4;
 const D3D11_FILTER_MIN_MAG_MIP_LINEAR: i32 = 0x15;
 const D3D11_TEXTURE_ADDRESS_CLAMP: i32 = 3;
 const D3D11_COMPARISON_NEVER: i32 = 1;
+const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: DWORD = 0x0000_0002;
+const TIMER_ALL_ACCESS: DWORD = 0x001F_0003;
+const QS_ALLINPUT: DWORD = 0x04FF;
+const MWMO_INPUTAVAILABLE: DWORD = 0x0004;
 
 const MF_VERSION: DWORD = 0x0002_0070;
 const MF_SOURCE_READER_FIRST_VIDEO_STREAM: DWORD = 0xFFFF_FFFC;
@@ -297,6 +323,12 @@ const IID_IDXGI_DEVICE: GUID = GUID {
     data2: 0x1377,
     data3: 0x44E6,
     data4: [0x8C, 0x32, 0x88, 0xFD, 0x5F, 0x44, 0xC8, 0x4C],
+};
+const IID_IDXGI_DEVICE1: GUID = GUID {
+    data1: 0x77DB_970F,
+    data2: 0x6276,
+    data3: 0x48BA,
+    data4: [0xBA, 0x28, 0x07, 0x01, 0x43, 0xB4, 0x39, 0x2C],
 };
 const IID_IDXGI_FACTORY2: GUID = GUID {
     data1: 0x50C8_3A1C,
@@ -315,6 +347,30 @@ const IID_IDCOMP_DEVICE: GUID = GUID {
     data2: 0xE7AA,
     data3: 0x450D,
     data4: [0xB1, 0x6F, 0x97, 0x46, 0xCB, 0x04, 0x07, 0xF3],
+};
+const IID_ID3D10_MULTITHREAD: GUID = GUID {
+    data1: 0x9B7E_4E00,
+    data2: 0x342C,
+    data3: 0x4106,
+    data4: [0xA1, 0x9F, 0x4F, 0x27, 0x04, 0xF6, 0x89, 0xF0],
+};
+const IID_IMFDXGI_BUFFER: GUID = GUID {
+    data1: 0xE717_4CFA,
+    data2: 0x1C9E,
+    data3: 0x48B1,
+    data4: [0x88, 0x66, 0x62, 0x62, 0x26, 0xBF, 0xC2, 0x58],
+};
+const MF_SOURCE_READER_D3D_MANAGER: GUID = GUID {
+    data1: 0xEC82_2DA2,
+    data2: 0xE1E9,
+    data3: 0x4B29,
+    data4: [0xA0, 0xD8, 0x56, 0x3C, 0x71, 0x9F, 0x52, 0x69],
+};
+const MF_VIDEO_FORMAT_NV12: GUID = GUID {
+    data1: 0x3231_564E,
+    data2: 0x0000,
+    data3: 0x0010,
+    data4: [0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71],
 };
 
 const MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS: GUID = GUID {
@@ -418,9 +474,101 @@ struct ShaderParams {
     _pad1: f32,
 }
 
+enum VideoSurface {
+    Nv12 {
+        tex: ComPtr,
+        staging: Option<ComPtr>,
+        srv_y: ComPtr,
+        srv_uv: ComPtr,
+        width: u32,
+        height: u32,
+    },
+    Rgba {
+        tex: ComPtr,
+        srv: ComPtr,
+    },
+}
+
+fn pump_wallpaper_messages() {
+    let mut msg = MSG::default();
+    unsafe {
+        while PeekMessageW(&mut msg, 0, 0, 0, 1 /* PM_REMOVE */) != 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+struct HighResTimer(isize);
+
+impl HighResTimer {
+    fn new() -> Self {
+        let h = unsafe {
+            CreateWaitableTimerExW(
+                ptr::null(),
+                ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        Self(h)
+    }
+
+    /// Wait up to `dur` while pumping Win32 messages immediately via `MsgWaitForMultipleObjectsEx`
+    /// so desktop child windows parented under Explorer (`Progman`) never stall shell broadcasts.
+    fn sleep_pumping(&self, dur: Duration) {
+        if dur.is_zero() {
+            return;
+        }
+        let deadline = Instant::now() + dur;
+        if self.0 != 0 {
+            let ticks_100ns = -((dur.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+            unsafe {
+                SetWaitableTimer(self.0, &ticks_100ns, 0, ptr::null(), ptr::null_mut(), FALSE);
+            }
+            loop {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                let rem_ms = (rem.as_millis() as DWORD).clamp(1, 200);
+                let res = unsafe {
+                    MsgWaitForMultipleObjectsEx(
+                        1,
+                        &self.0,
+                        rem_ms,
+                        QS_ALLINPUT,
+                        MWMO_INPUTAVAILABLE,
+                    )
+                };
+                if res == 1 {
+                    pump_wallpaper_messages();
+                } else {
+                    break;
+                }
+            }
+            return;
+        }
+        while Instant::now() < deadline {
+            pump_wallpaper_messages();
+            let rem = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(rem.min(Duration::from_millis(8)));
+        }
+    }
+}
+
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
 struct D3DRenderer {
     device: ComPtr,
     context: ComPtr,
+    dxgi_mgr: Option<ComPtr>,
     swapchain: ComPtr,
     rtv: ComPtr,
     _dcomp_dev: ComPtr,
@@ -430,6 +578,7 @@ struct D3DRenderer {
     cbuffer: ComPtr,
     sampler: ComPtr,
     video_ps: ComPtr,
+    video_nv12_ps: ComPtr,
     active_ps: Option<ComPtr>,
     width: u32,
     height: u32,
@@ -459,7 +608,41 @@ impl D3DRenderer {
         let device = ComPtr(dev_raw as *mut _);
         let context = ComPtr(ctx_raw as *mut _);
 
+        // Protect immediate context for shared MF DXVA decoding.
+        if let Some(mt) = unsafe { device.qi(&IID_ID3D10_MULTITHREAD) } {
+            unsafe {
+                type SetMtFn = unsafe extern "system" fn(*mut c_void, BOOL) -> BOOL;
+                let f: SetMtFn = std::mem::transmute(mt.vfn(5));
+                f(mt.raw(), TRUE);
+            }
+        }
+        let mut reset_token = 0u32;
+        let mut mgr_raw = ptr::null_mut();
+        let dxgi_mgr = if unsafe { MFCreateDXGIDeviceManager(&mut reset_token, &mut mgr_raw) } == 0
+            && !mgr_raw.is_null()
+        {
+            let mgr = ComPtr(mgr_raw as *mut _);
+            unsafe {
+                type ResetDevFn = unsafe extern "system" fn(*mut c_void, *mut c_void, UINT) -> i32;
+                let f: ResetDevFn = std::mem::transmute(mgr.vfn(7));
+                if f(mgr.raw(), device.raw(), reset_token) == 0 {
+                    Some(mgr)
+                } else {
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let dxgi_dev = unsafe { device.qi(&IID_IDXGI_DEVICE) }?;
+        if let Some(dxgi_dev1) = unsafe { device.qi(&IID_IDXGI_DEVICE1) } {
+            unsafe {
+                type SetMaxLatFn = unsafe extern "system" fn(*mut c_void, UINT) -> i32;
+                let f: SetMaxLatFn = std::mem::transmute(dxgi_dev1.vfn(12));
+                f(dxgi_dev1.raw(), 1);
+            }
+        }
         let mut adapter_raw = ptr::null_mut();
         unsafe {
             type GetAdapterFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
@@ -492,7 +675,7 @@ impl D3DRenderer {
                 Quality: 0,
             },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: 3,
+            BufferCount: 2,
             Scaling: DXGI_SCALING_STRETCH,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
@@ -597,11 +780,13 @@ impl D3DRenderer {
         }
         let rtv = ComPtr(rtv_raw as *mut _);
 
-        // Compile fullscreen VS + Video PS
+        // Compile fullscreen VS + Video PS (RGBA fallback & GPU NV12)
         let vs_blob = compile_hlsl(FULLSCREEN_VS, "vs_5_0").ok()?;
         let vs = create_vertex_shader(&device, &vs_blob)?;
         let vid_ps_blob = compile_hlsl(VIDEO_COVER_PS, "ps_5_0").ok()?;
         let video_ps = create_pixel_shader(&device, &vid_ps_blob)?;
+        let nv12_ps_blob = compile_hlsl(VIDEO_NV12_PS, "ps_5_0").ok()?;
+        let video_nv12_ps = create_pixel_shader(&device, &nv12_ps_blob)?;
 
         // Constant buffer
         let cb_desc = D3D11_BUFFER_DESC {
@@ -657,6 +842,7 @@ impl D3DRenderer {
         Some(Self {
             device,
             context,
+            dxgi_mgr,
             swapchain,
             rtv,
             _dcomp_dev: dcomp_dev,
@@ -666,6 +852,7 @@ impl D3DRenderer {
             cbuffer,
             sampler,
             video_ps,
+            video_nv12_ps,
             active_ps: None,
             width,
             height,
@@ -728,6 +915,261 @@ impl D3DRenderer {
         Some((tex, ComPtr(srv_raw as *mut _)))
     }
 
+    fn create_video_surface(&self, w: u32, h: u32, nv12: bool) -> Option<VideoSurface> {
+        if nv12 {
+            return self.create_nv12_video_surface(w, h);
+        }
+        self.create_video_texture(w, h)
+            .map(|(tex, srv)| VideoSurface::Rgba { tex, srv })
+    }
+
+    fn create_nv12_video_surface(&self, w: u32, h: u32) -> Option<VideoSurface> {
+        let ew = (w.max(2) + 1) & !1;
+        let eh = (h.max(2) + 1) & !1;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: ew,
+            Height: eh,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut tex_raw = ptr::null_mut();
+        unsafe {
+            type CreateTexFn = unsafe extern "system" fn(
+                *mut c_void,
+                *const D3D11_TEXTURE2D_DESC,
+                *const c_void,
+                *mut *mut c_void,
+            ) -> i32;
+            let f: CreateTexFn = std::mem::transmute(self.device.vfn(5));
+            if f(self.device.raw(), &desc, ptr::null(), &mut tex_raw) != 0 || tex_raw.is_null() {
+                return None;
+            }
+        }
+        let tex = ComPtr(tex_raw as *mut _);
+
+        let create_plane_srv = |fmt: UINT| -> Option<ComPtr> {
+            let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+                Format: fmt,
+                ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                _pad: [0; 2],
+            };
+            let mut srv_raw = ptr::null_mut();
+            unsafe {
+                type CreateSrvFn = unsafe extern "system" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *const D3D11_SHADER_RESOURCE_VIEW_DESC,
+                    *mut *mut c_void,
+                ) -> i32;
+                let f: CreateSrvFn = std::mem::transmute(self.device.vfn(7));
+                if f(self.device.raw(), tex.raw(), &srv_desc, &mut srv_raw) == 0
+                    && !srv_raw.is_null()
+                {
+                    Some(ComPtr(srv_raw as *mut _))
+                } else {
+                    None
+                }
+            }
+        };
+
+        let srv_y = create_plane_srv(DXGI_FORMAT_R8_UNORM)?;
+        let srv_uv = create_plane_srv(DXGI_FORMAT_R8G8_UNORM)?;
+        Some(VideoSurface::Nv12 {
+            tex,
+            staging: None,
+            srv_y,
+            srv_uv,
+            width: ew,
+            height: eh,
+        })
+    }
+
+    fn copy_dxgi_video_frame(
+        &self,
+        dst_tex: &ComPtr,
+        dst_w: u32,
+        dst_h: u32,
+        src_tex_raw: *mut c_void,
+        src_subres: UINT,
+    ) {
+        unsafe {
+            type GetDescFn = unsafe extern "system" fn(*mut c_void, *mut D3D11_TEXTURE2D_DESC);
+            let src_vptr = *(src_tex_raw as *mut *const *const c_void);
+            let get_desc: GetDescFn = std::mem::transmute(*src_vptr.add(10));
+            let mut src_desc = D3D11_TEXTURE2D_DESC {
+                Width: 0,
+                Height: 0,
+                MipLevels: 0,
+                ArraySize: 0,
+                Format: 0,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 0,
+                    Quality: 0,
+                },
+                Usage: 0,
+                BindFlags: 0,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            get_desc(src_tex_raw, &mut src_desc);
+
+            let copy_w = (dst_w.min(src_desc.Width)) & !1;
+            let copy_h = (dst_h.min(src_desc.Height)) & !1;
+            if copy_w == 0 || copy_h == 0 {
+                return;
+            }
+            let src_box = D3D11_BOX {
+                left: 0,
+                top: 0,
+                front: 0,
+                right: copy_w,
+                bottom: copy_h,
+                back: 1,
+            };
+            type CopySubFn = unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                UINT,
+                UINT,
+                UINT,
+                UINT,
+                *mut c_void,
+                UINT,
+                *const D3D11_BOX,
+            );
+            let f: CopySubFn = std::mem::transmute(self.context.vfn(46));
+            f(
+                self.context.raw(),
+                dst_tex.raw(),
+                0,
+                0,
+                0,
+                0,
+                src_tex_raw,
+                src_subres,
+                &src_box,
+            );
+        }
+    }
+
+    fn upload_nv12_cpu_frame(
+        &self,
+        surface: &mut VideoSurface,
+        data: *const u8,
+        cur_len: u32,
+        src_stride: u32,
+    ) {
+        let VideoSurface::Nv12 {
+            tex,
+            staging,
+            width,
+            height,
+            ..
+        } = surface
+        else {
+            return;
+        };
+        let ew = *width;
+        let eh = *height;
+        if cur_len < ew.saturating_mul(eh) * 3 / 2 {
+            return;
+        }
+        if staging.is_none() {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: ew,
+                Height: eh,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_NV12,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE,
+                MiscFlags: 0,
+            };
+            let mut stg_raw = ptr::null_mut();
+            unsafe {
+                type CreateTexFn = unsafe extern "system" fn(
+                    *mut c_void,
+                    *const D3D11_TEXTURE2D_DESC,
+                    *const c_void,
+                    *mut *mut c_void,
+                ) -> i32;
+                let f: CreateTexFn = std::mem::transmute(self.device.vfn(5));
+                if f(self.device.raw(), &desc, ptr::null(), &mut stg_raw) == 0 && !stg_raw.is_null()
+                {
+                    *staging = Some(ComPtr(stg_raw as *mut _));
+                }
+            }
+        }
+        let Some(stg) = staging.as_ref() else {
+            return;
+        };
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE {
+                pData: ptr::null_mut(),
+                RowPitch: 0,
+                DepthPitch: 0,
+            };
+            type MapFn = unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                UINT,
+                i32,
+                UINT,
+                *mut D3D11_MAPPED_SUBRESOURCE,
+            ) -> i32;
+            let map_fn: MapFn = std::mem::transmute(self.context.vfn(14));
+            if map_fn(
+                self.context.raw(),
+                stg.raw(),
+                0,
+                D3D11_MAP_WRITE,
+                0,
+                &mut mapped,
+            ) != 0
+                || mapped.pData.is_null()
+            {
+                return;
+            }
+            let total_rows = (eh + eh / 2) as usize;
+            let src_pitch = src_stride.max(ew) as usize;
+            let dst_pitch = mapped.RowPitch as usize;
+            let copy_bytes = ew as usize;
+            if (cur_len as usize) >= total_rows * src_pitch && dst_pitch >= copy_bytes {
+                let dst_base = mapped.pData as *mut u8;
+                for row in 0..total_rows {
+                    ptr::copy_nonoverlapping(
+                        data.add(row * src_pitch),
+                        dst_base.add(row * dst_pitch),
+                        copy_bytes,
+                    );
+                }
+            }
+            type UnmapFn = unsafe extern "system" fn(*mut c_void, *mut c_void, UINT);
+            let unmap_fn: UnmapFn = std::mem::transmute(self.context.vfn(15));
+            unmap_fn(self.context.raw(), stg.raw(), 0);
+
+            type CopyResFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+            let copy_fn: CopyResFn = std::mem::transmute(self.context.vfn(47));
+            copy_fn(self.context.raw(), tex.raw(), stg.raw());
+        }
+    }
+
     fn upload_video_frame(&self, tex: &ComPtr, data: *const u8, stride: u32) {
         unsafe {
             type UpdateFn = unsafe extern "system" fn(
@@ -740,11 +1182,24 @@ impl D3DRenderer {
                 UINT,
             );
             let f: UpdateFn = std::mem::transmute(self.context.vfn(48));
-            f(self.context.raw(), tex.raw(), 0, ptr::null(), data as *const c_void, stride, 0);
+            f(
+                self.context.raw(),
+                tex.raw(),
+                0,
+                ptr::null(),
+                data as *const c_void,
+                stride,
+                0,
+            );
         }
     }
 
-    fn render_frame(&self, params: &ShaderParams, video_srv: Option<&ComPtr>, sync_interval: UINT) {
+    fn render_frame(
+        &self,
+        params: &ShaderParams,
+        video: Option<&VideoSurface>,
+        sync_interval: UINT,
+    ) {
         unsafe {
             // Update cbuffer
             let mut mapped = D3D11_MAPPED_SUBRESOURCE {
@@ -804,12 +1259,13 @@ impl D3DRenderer {
             let vs_fn: SetVsFn = std::mem::transmute(self.context.vfn(11));
             vs_fn(self.context.raw(), self.vs.raw(), ptr::null(), 0);
 
-            let ps_ptr = if video_srv.is_some() {
-                self.video_ps.raw()
-            } else if let Some(ref ps) = self.active_ps {
-                ps.raw()
-            } else {
-                return;
+            let ps_ptr = match video {
+                Some(VideoSurface::Nv12 { .. }) => self.video_nv12_ps.raw(),
+                Some(VideoSurface::Rgba { .. }) => self.video_ps.raw(),
+                None => match self.active_ps {
+                    Some(ref ps) => ps.raw(),
+                    None => return,
+                },
             };
 
             type SetPsFn =
@@ -818,17 +1274,24 @@ impl D3DRenderer {
             ps_fn(self.context.raw(), ps_ptr, ptr::null(), 0);
 
             let cb_ptr = self.cbuffer.raw();
-            type PsSetCbFn =
-                unsafe extern "system" fn(*mut c_void, UINT, UINT, *const *mut c_void);
+            type PsSetCbFn = unsafe extern "system" fn(*mut c_void, UINT, UINT, *const *mut c_void);
             let cb_fn: PsSetCbFn = std::mem::transmute(self.context.vfn(16));
             cb_fn(self.context.raw(), 0, 1, &cb_ptr);
 
-            if let Some(srv) = video_srv {
-                let srv_ptr = srv.raw();
+            if let Some(surface) = video {
                 type PsSetSrvFn =
                     unsafe extern "system" fn(*mut c_void, UINT, UINT, *const *mut c_void);
                 let srv_fn: PsSetSrvFn = std::mem::transmute(self.context.vfn(8));
-                srv_fn(self.context.raw(), 0, 1, &srv_ptr);
+                match surface {
+                    VideoSurface::Nv12 { srv_y, srv_uv, .. } => {
+                        let srvs = [srv_y.raw(), srv_uv.raw()];
+                        srv_fn(self.context.raw(), 0, 2, srvs.as_ptr());
+                    }
+                    VideoSurface::Rgba { srv, .. } => {
+                        let srv_ptr = srv.raw();
+                        srv_fn(self.context.raw(), 0, 1, &srv_ptr);
+                    }
+                }
 
                 let samp_ptr = self.sampler.raw();
                 type PsSetSampFn =
@@ -909,7 +1372,13 @@ fn create_vertex_shader(device: &ComPtr, blob: &ComPtr) -> Option<ComPtr> {
             *mut *mut c_void,
         ) -> i32;
         let cv: CreateVsFn = std::mem::transmute(device.vfn(12));
-        if cv(device.raw(), pf(blob.raw()), sf(blob.raw()), ptr::null_mut(), &mut vs_raw) == 0
+        if cv(
+            device.raw(),
+            pf(blob.raw()),
+            sf(blob.raw()),
+            ptr::null_mut(),
+            &mut vs_raw,
+        ) == 0
             && !vs_raw.is_null()
         {
             Some(ComPtr(vs_raw as *mut _))
@@ -934,7 +1403,13 @@ fn create_pixel_shader(device: &ComPtr, blob: &ComPtr) -> Option<ComPtr> {
             *mut *mut c_void,
         ) -> i32;
         let cp: CreatePsFn = std::mem::transmute(device.vfn(15));
-        if cp(device.raw(), pf(blob.raw()), sf(blob.raw()), ptr::null_mut(), &mut ps_raw) == 0
+        if cp(
+            device.raw(),
+            pf(blob.raw()),
+            sf(blob.raw()),
+            ptr::null_mut(),
+            &mut ps_raw,
+        ) == 0
             && !ps_raw.is_null()
         {
             Some(ComPtr(ps_raw as *mut _))
@@ -950,23 +1425,39 @@ struct VideoDecoder {
     reader: ComPtr,
     pub width: u32,
     pub height: u32,
+    pub is_nv12: bool,
     pub start_wall: Instant,
     pub first_pts_100ns: Option<i64>,
 }
 
 impl VideoDecoder {
-    fn open(path: &Path) -> Option<Self> {
+    fn open(path: &Path, dxgi_mgr: Option<&ComPtr>) -> Option<Self> {
+        Self::open_with_mgr(path, dxgi_mgr)
+            .or_else(|| dxgi_mgr.and_then(|_| Self::open_with_mgr(path, None)))
+    }
+
+    fn open_with_mgr(path: &Path, dxgi_mgr: Option<&ComPtr>) -> Option<Self> {
         let mut attrs_raw = ptr::null_mut();
-        if unsafe { MFCreateAttributes(&mut attrs_raw, 2) } != 0 || attrs_raw.is_null() {
+        let attr_cap = if dxgi_mgr.is_some() { 3 } else { 2 };
+        if unsafe { MFCreateAttributes(&mut attrs_raw, attr_cap) } != 0 || attrs_raw.is_null() {
             return None;
         }
         let attrs = ComPtr(attrs_raw as *mut _);
         unsafe {
-            // IMFAttributes::SetUINT32 is slot 21 (IUnknown 0..2 + 18 IMFAttributes methods before SetUINT32)
+            // IMFAttributes::SetUINT32 is slot 21
             type SetU32Fn = unsafe extern "system" fn(*mut c_void, *const GUID, u32) -> i32;
             let set_u32: SetU32Fn = std::mem::transmute(attrs.vfn(21));
             set_u32(attrs.raw(), &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
-            set_u32(attrs.raw(), &MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+
+            if let Some(mgr) = dxgi_mgr {
+                // IMFAttributes::SetUnknown is slot 27 (cannot be combined with MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING)
+                type SetUnkFn =
+                    unsafe extern "system" fn(*mut c_void, *const GUID, *mut c_void) -> i32;
+                let set_unk: SetUnkFn = std::mem::transmute(attrs.vfn(27));
+                set_unk(attrs.raw(), &MF_SOURCE_READER_D3D_MANAGER, mgr.raw());
+            } else {
+                set_u32(attrs.raw(), &MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+            }
         }
 
         let wide_url = to_wide(&path.to_string_lossy());
@@ -989,20 +1480,19 @@ impl VideoDecoder {
             }
         }
 
-        // Request RGB32 output
+        // Prefer GPU NV12 output (zero-copy DXVA path), fall back to RGB32 if unsupported.
         let mut mt_raw = ptr::null_mut();
         if unsafe { MFCreateMediaType(&mut mt_raw) } != 0 || mt_raw.is_null() {
             return None;
         }
         let mt = ComPtr(mt_raw as *mut _);
-        unsafe {
-            // IMFAttributes::SetGUID is slot 24
-            type SetGuidFn = unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID) -> i32;
+        let is_nv12 = unsafe {
+            type SetGuidFn =
+                unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID) -> i32;
             let set_guid: SetGuidFn = std::mem::transmute(mt.vfn(24));
             set_guid(mt.raw(), &MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
-            set_guid(mt.raw(), &MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32);
+            set_guid(mt.raw(), &MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_NV12);
 
-            // IMFSourceReader::SetCurrentMediaType is slot 7
             type SetMtFn =
                 unsafe extern "system" fn(*mut c_void, DWORD, *mut DWORD, *mut c_void) -> i32;
             let set_mt: SetMtFn = std::mem::transmute(reader.vfn(7));
@@ -1011,11 +1501,23 @@ impl VideoDecoder {
                 MF_SOURCE_READER_FIRST_VIDEO_STREAM,
                 ptr::null_mut(),
                 mt.raw(),
-            ) != 0
+            ) == 0
             {
-                return None;
+                true
+            } else {
+                set_guid(mt.raw(), &MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32);
+                if set_mt(
+                    reader.raw(),
+                    MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                    ptr::null_mut(),
+                    mt.raw(),
+                ) != 0
+                {
+                    return None;
+                }
+                false
             }
-        }
+        };
 
         // Read resolved frame dimensions
         let mut cur_mt_raw = ptr::null_mut();
@@ -1053,12 +1555,18 @@ impl VideoDecoder {
             reader,
             width,
             height,
+            is_nv12,
             start_wall: Instant::now(),
             first_pts_100ns: None,
         })
     }
 
-    fn read_next_frame(&mut self, renderer: &D3DRenderer, tex: &ComPtr) -> Option<i64> {
+    fn read_next_frame(
+        &mut self,
+        renderer: &D3DRenderer,
+        surface: &mut VideoSurface,
+        skip_upload: bool,
+    ) -> Option<i64> {
         unsafe {
             type ReadSampleFn = unsafe extern "system" fn(
                 *mut c_void,
@@ -1120,47 +1628,145 @@ impl VideoDecoder {
                 }
                 let sample = ComPtr(sample_raw as *mut _);
 
-                // IMFSample::ConvertToContiguousBuffer: IUnknown(3) + IMFAttributes(30) + 8 = slot 41?
-                // Let's check exact IMFSample slot: IMFAttributes has 30 methods (slots 3..32),
-                // then IMFSample methods start at slot 33:
-                // 33: GetSampleFlags, 34: SetSampleFlags, 35: GetSampleTime, 36: SetSampleTime,
-                // 37: GetSampleDuration, 38: SetSampleDuration, 39: GetBufferCount,
-                // 40: GetBufferByIndex, 41: ConvertToContiguousBuffer
-                type ConvBufFn =
-                    unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
-                let conv_fn: ConvBufFn = std::mem::transmute(sample.vfn(41));
-                let mut buf_raw = ptr::null_mut();
-                if conv_fn(sample.raw(), &mut buf_raw) != 0 || buf_raw.is_null() {
-                    return None;
-                }
-                let buf = ComPtr(buf_raw as *mut _);
+                if !skip_upload {
+                    match surface {
+                        VideoSurface::Nv12 {
+                            tex,
+                            width: surf_w,
+                            height: surf_h,
+                            ..
+                        } => {
+                            // Try zero-copy DXVA IMFDXGIBuffer first via GetBufferByIndex(0) (slot 40).
+                            type GetBufFn = unsafe extern "system" fn(
+                                *mut c_void,
+                                DWORD,
+                                *mut *mut c_void,
+                            )
+                                -> i32;
+                            let get_buf: GetBufFn = std::mem::transmute(sample.vfn(40));
+                            let mut idx_buf_raw = ptr::null_mut();
+                            let mut copied_dxgi = false;
+                            if get_buf(sample.raw(), 0, &mut idx_buf_raw) == 0
+                                && !idx_buf_raw.is_null()
+                            {
+                                let idx_buf = ComPtr(idx_buf_raw as *mut _);
+                                if let Some(dxgi_buf) = idx_buf.qi(&IID_IMFDXGI_BUFFER) {
+                                    type GetResFn = unsafe extern "system" fn(
+                                        *mut c_void,
+                                        *const GUID,
+                                        *mut *mut c_void,
+                                    )
+                                        -> i32;
+                                    type GetSubIdxFn =
+                                        unsafe extern "system" fn(*mut c_void, *mut UINT) -> i32;
+                                    let get_res: GetResFn = std::mem::transmute(dxgi_buf.vfn(3));
+                                    let get_sub: GetSubIdxFn = std::mem::transmute(dxgi_buf.vfn(4));
+                                    let mut src_tex_raw = ptr::null_mut();
+                                    let mut sub_idx = 0u32;
+                                    if get_res(
+                                        dxgi_buf.raw(),
+                                        &IID_ID3D11_TEXTURE2D,
+                                        &mut src_tex_raw,
+                                    ) == 0
+                                        && !src_tex_raw.is_null()
+                                        && get_sub(dxgi_buf.raw(), &mut sub_idx) == 0
+                                    {
+                                        let src_tex = ComPtr(src_tex_raw as *mut _);
+                                        renderer.copy_dxgi_video_frame(
+                                            tex,
+                                            *surf_w,
+                                            *surf_h,
+                                            src_tex.raw(),
+                                            sub_idx,
+                                        );
+                                        copied_dxgi = true;
+                                    }
+                                }
+                            }
+                            if !copied_dxgi {
+                                type ConvBufFn =
+                                    unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+                                let conv_fn: ConvBufFn = std::mem::transmute(sample.vfn(41));
+                                let mut buf_raw = ptr::null_mut();
+                                if conv_fn(sample.raw(), &mut buf_raw) == 0 && !buf_raw.is_null() {
+                                    let buf = ComPtr(buf_raw as *mut _);
+                                    type LockFn = unsafe extern "system" fn(
+                                        *mut c_void,
+                                        *mut *mut u8,
+                                        *mut DWORD,
+                                        *mut DWORD,
+                                    )
+                                        -> i32;
+                                    type UnlockFn = unsafe extern "system" fn(*mut c_void) -> i32;
+                                    let lock_fn: LockFn = std::mem::transmute(buf.vfn(3));
+                                    let unlock_fn: UnlockFn = std::mem::transmute(buf.vfn(4));
+                                    let mut data_ptr = ptr::null_mut();
+                                    let mut max_len = 0u32;
+                                    let mut cur_len = 0u32;
+                                    if lock_fn(buf.raw(), &mut data_ptr, &mut max_len, &mut cur_len)
+                                        == 0
+                                        && !data_ptr.is_null()
+                                    {
+                                        let w = self.width;
+                                        let h = self.height;
+                                        let stride = if h > 0 {
+                                            let rows = (h + h / 2).max(1);
+                                            if cur_len.is_multiple_of(rows) {
+                                                (cur_len / rows).max(w)
+                                            } else {
+                                                w
+                                            }
+                                        } else {
+                                            w
+                                        };
+                                        renderer.upload_nv12_cpu_frame(
+                                            surface, data_ptr, cur_len, stride,
+                                        );
+                                        unlock_fn(buf.raw());
+                                    }
+                                }
+                            }
+                        }
+                        VideoSurface::Rgba { tex, .. } => {
+                            type ConvBufFn =
+                                unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+                            let conv_fn: ConvBufFn = std::mem::transmute(sample.vfn(41));
+                            let mut buf_raw = ptr::null_mut();
+                            if conv_fn(sample.raw(), &mut buf_raw) != 0 || buf_raw.is_null() {
+                                return None;
+                            }
+                            let buf = ComPtr(buf_raw as *mut _);
 
-                type LockFn = unsafe extern "system" fn(
-                    *mut c_void,
-                    *mut *mut u8,
-                    *mut DWORD,
-                    *mut DWORD,
-                ) -> i32;
-                type UnlockFn = unsafe extern "system" fn(*mut c_void) -> i32;
-                let lock_fn: LockFn = std::mem::transmute(buf.vfn(3));
-                let unlock_fn: UnlockFn = std::mem::transmute(buf.vfn(4));
+                            type LockFn = unsafe extern "system" fn(
+                                *mut c_void,
+                                *mut *mut u8,
+                                *mut DWORD,
+                                *mut DWORD,
+                            )
+                                -> i32;
+                            type UnlockFn = unsafe extern "system" fn(*mut c_void) -> i32;
+                            let lock_fn: LockFn = std::mem::transmute(buf.vfn(3));
+                            let unlock_fn: UnlockFn = std::mem::transmute(buf.vfn(4));
 
-                let mut data_ptr = ptr::null_mut();
-                let mut max_len = 0u32;
-                let mut cur_len = 0u32;
-                if lock_fn(buf.raw(), &mut data_ptr, &mut max_len, &mut cur_len) == 0
-                    && !data_ptr.is_null()
-                {
-                    let expected = self.width * self.height * 4;
-                    if cur_len >= expected && self.height > 0 {
-                        let row_stride = if cur_len.is_multiple_of(self.height) {
-                            cur_len / self.height
-                        } else {
-                            self.width * 4
-                        };
-                        renderer.upload_video_frame(tex, data_ptr, row_stride);
+                            let mut data_ptr = ptr::null_mut();
+                            let mut max_len = 0u32;
+                            let mut cur_len = 0u32;
+                            if lock_fn(buf.raw(), &mut data_ptr, &mut max_len, &mut cur_len) == 0
+                                && !data_ptr.is_null()
+                            {
+                                let expected = self.width * self.height * 4;
+                                if cur_len >= expected && self.height > 0 {
+                                    let row_stride = if cur_len.is_multiple_of(self.height) {
+                                        cur_len / self.height
+                                    } else {
+                                        self.width * 4
+                                    };
+                                    renderer.upload_video_frame(tex, data_ptr, row_stride);
+                                }
+                                unlock_fn(buf.raw());
+                            }
+                        }
                     }
-                    unlock_fn(buf.raw());
                 }
 
                 let first = *self.first_pts_100ns.get_or_insert(ts);
@@ -1209,7 +1815,11 @@ fn wallpaper_thread_main(
     let title = to_wide("FastMeter Live Wallpaper");
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED
+                | WS_EX_NOREDIRECTIONBITMAP
+                | WS_EX_TRANSPARENT
+                | WS_EX_TOOLWINDOW
+                | WS_EX_NOACTIVATE,
             cls_wide.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
@@ -1253,7 +1863,7 @@ fn wallpaper_thread_main(
     let mut seen_gen = 0u64;
     let mut cfg = WallpaperConfig::default();
     let mut user_paused = false;
-    let mut active_video: Option<(VideoDecoder, ComPtr, ComPtr)> = None;
+    let mut active_video: Option<(VideoDecoder, VideoSurface)> = None;
     let mut is_shader = false;
     let mut visible = true;
     let refresh_hz = query_display_refresh_hz();
@@ -1264,105 +1874,106 @@ fn wallpaper_thread_main(
     let mut smooth_mx = 0.5f32;
     let mut smooth_my = 0.5f32;
     let mut on_battery = false;
-    let mut timer_1ms_active = false;
+    let wait_timer = HighResTimer::new();
+    let mut was_paused = false;
+    let mut last_video_pts_100ns: Option<i64> = None;
+    let mut last_video_render = Instant::now() - Duration::from_secs(1);
     let mut last_pause_check = Instant::now() - Duration::from_secs(1);
     let mut pause_reason = PauseReason::None;
 
     while !stop.load(Ordering::Relaxed) {
-        let mut pump = MSG::default();
-        unsafe {
-            while PeekMessageW(&mut pump, 0, 0, 0, 1 /* PM_REMOVE */) != 0 {
-                TranslateMessage(&pump);
-                DispatchMessageW(&pump);
+        pump_wallpaper_messages();
+
+        // Read pause and settings every pass, but reload only on a new generation.
+        // The lock is released before any slow work.
+        let mut reload = false;
+        if let Ok(g) = shared_cfg.lock() {
+            if g.1 != user_paused || g.0 != cfg {
+                user_paused = g.1;
+                if g.0 != cfg {
+                    cfg = g.0.clone();
+                }
+                // Apply now instead of waiting for the next 400 ms pause check.
+                last_pause_check = Instant::now() - Duration::from_secs(1);
+            }
+            if g.2 != seen_gen {
+                seen_gen = g.2;
+                reload = true;
             }
         }
+        if reload {
+            active_video = None;
+            is_shader = false;
+            last_video_pts_100ns = None;
 
-        // Check config updates
-        if let Ok(g) = shared_cfg.lock() {
-            if g.2 != seen_gen {
-                cfg = g.0.clone();
-                user_paused = g.1;
-                seen_gen = g.2;
-
-                active_video = None;
-                is_shader = false;
-                if timer_1ms_active {
-                    unsafe { timeEndPeriod(1) };
-                    timer_1ms_active = false;
+            if !cfg.enabled {
+                if visible {
+                    unsafe { ShowWindow(hwnd, SW_HIDE) };
+                    restore_desktop_wallpaper();
+                    visible = false;
                 }
-
-                if !cfg.enabled {
-                    if visible {
-                        unsafe { ShowWindow(hwnd, SW_HIDE) };
-                        restore_desktop_wallpaper();
-                        visible = false;
-                    }
-                } else {
-                    if !visible {
-                        host = probe_desktop_host();
-                        attach_wallpaper_window(hwnd, &host);
-                        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
-                        visible = true;
-                    }
-                    let path = dir.join(&cfg.active);
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if ext == "hlsl" {
-                        match std::fs::read_to_string(&path) {
-                            Ok(src) => match renderer.load_shader_source(&src) {
-                                Ok(()) => {
-                                    is_shader = true;
-                                    if let Ok(mut g) = last_error.lock() {
-                                        *g = None;
-                                    }
+            } else {
+                if !visible {
+                    host = probe_desktop_host();
+                    attach_wallpaper_window(hwnd, &host);
+                    unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                    visible = true;
+                }
+                let path = dir.join(&cfg.active);
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ext == "hlsl" {
+                    match std::fs::read_to_string(&path) {
+                        Ok(src) => match renderer.load_shader_source(&src) {
+                            Ok(()) => {
+                                is_shader = true;
+                                if let Ok(mut g) = last_error.lock() {
+                                    *g = None;
                                 }
-                                Err(e) => {
-                                    if let Ok(mut g) = last_error.lock() {
-                                        *g = Some(format!("Shader compile error ({}): {e}", cfg.active));
-                                    }
-                                }
-                            },
+                            }
                             Err(e) => {
                                 if let Ok(mut g) = last_error.lock() {
-                                    *g = Some(format!("Missing shader {}: {e}", cfg.active));
+                                    *g =
+                                        Some(format!("Shader compile error ({}): {e}", cfg.active));
                                 }
                             }
-                        }
-                    } else if let Some(dec) = VideoDecoder::open(&path) {
-                        if let Some((tex, srv)) = renderer.create_video_texture(dec.width, dec.height)
-                        {
-                            unsafe { timeBeginPeriod(1) };
-                            timer_1ms_active = true;
-                            active_video = Some((dec, tex, srv));
+                        },
+                        Err(e) => {
                             if let Ok(mut g) = last_error.lock() {
-                                *g = None;
+                                *g = Some(format!("Missing shader {}: {e}", cfg.active));
                             }
-                        } else if let Ok(mut g) = last_error.lock() {
-                            *g = Some(format!("GPU texture allocation failed for {}", cfg.active));
+                        }
+                    }
+                } else if let Some(dec) = VideoDecoder::open(&path, renderer.dxgi_mgr.as_ref()) {
+                    if let Some(surface) =
+                        renderer.create_video_surface(dec.width, dec.height, dec.is_nv12)
+                    {
+                        active_video = Some((dec, surface));
+                        if let Ok(mut g) = last_error.lock() {
+                            *g = None;
                         }
                     } else if let Ok(mut g) = last_error.lock() {
-                        *g = Some(format!("Could not open video {}", cfg.active));
+                        *g = Some(format!("GPU texture allocation failed for {}", cfg.active));
                     }
+                } else if let Ok(mut g) = last_error.lock() {
+                    *g = Some(format!("Could not open video {}", cfg.active));
                 }
-                last_frame_instant = Instant::now();
             }
+            last_frame_instant = Instant::now();
         }
 
         if !cfg.enabled {
             last_pause_reason.store(1, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(180));
+            wait_timer.sleep_pumping(Duration::from_millis(180));
             continue;
         }
 
         if last_pause_check.elapsed() >= Duration::from_millis(400) {
-            pause_reason = check_pause_reason(
-                user_paused,
-                cfg.pause_on_fullscreen,
-                cfg.pause_on_battery,
-            );
+            pause_reason =
+                check_pause_reason(user_paused, cfg.pause_on_fullscreen, cfg.pause_on_battery);
             let mut pwr = SYSTEM_POWER_STATUS::default();
             on_battery = unsafe { GetSystemPowerStatus(&mut pwr) } != 0
                 && (pwr.BatteryFlag & 128) == 0
@@ -1378,9 +1989,16 @@ fn wallpaper_thread_main(
         }
 
         if pause_reason != PauseReason::None {
-            std::thread::sleep(Duration::from_millis(180));
+            was_paused = true;
+            wait_timer.sleep_pumping(Duration::from_millis(180));
             last_frame_instant = Instant::now();
             continue;
+        }
+        if was_paused {
+            was_paused = false;
+            if let (Some((dec, _)), Some(last_pts)) = (&mut active_video, last_video_pts_100ns) {
+                dec.start_wall = Instant::now() - Duration::from_nanos((last_pts as u64) * 100);
+            }
         }
 
         let now_inst = Instant::now();
@@ -1410,37 +2028,56 @@ fn wallpaper_thread_main(
         // Monotonic phase integration — never jumps backward when CPU/media changes!
         shader_time += dt * (1.0 + (cpu_smooth as f64) * 0.25 + (playing_smooth as f64) * 0.22);
 
-        if let Some((ref mut dec, ref tex, ref srv)) = active_video {
-            let pts_100ns = dec.read_next_frame(&renderer, tex);
-            let params = ShaderParams {
-                res_x: host.width as f32,
-                res_y: host.height as f32,
-                mouse_x: smooth_mx,
-                mouse_y: smooth_my,
-                time: shader_time as f32,
-                cpu: cpu_smooth,
-                playing: playing_smooth,
-                aspect: (host.width as f32) / (host.height as f32).max(1.0),
-                vid_w: dec.width as f32,
-                vid_h: dec.height as f32,
-                _pad0: 0.0,
-                _pad1: 0.0,
+        if let Some((ref mut dec, ref mut surface)) = active_video {
+            let eff_cap_fps: Option<u32> = if on_battery && cfg.throttle_on_battery {
+                Some(15)
+            } else if cfg.target_fps > 0 && cfg.target_fps < refresh_hz {
+                Some(cfg.target_fps)
+            } else {
+                None
             };
-            renderer.render_frame(&params, Some(srv), 0);
+            let min_render_gap = eff_cap_fps
+                .map(|fps| Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1))))
+                .unwrap_or(Duration::ZERO);
+            let skip_render = !min_render_gap.is_zero()
+                && last_video_pts_100ns.is_some()
+                && last_video_render.elapsed() + Duration::from_millis(2) < min_render_gap;
 
+            let pts_100ns = dec.read_next_frame(&renderer, surface, skip_render);
             if let Some(pts) = pts_100ns {
+                last_video_pts_100ns = Some(pts);
+                if !skip_render {
+                    let params = ShaderParams {
+                        res_x: host.width as f32,
+                        res_y: host.height as f32,
+                        mouse_x: smooth_mx,
+                        mouse_y: smooth_my,
+                        time: shader_time as f32,
+                        cpu: cpu_smooth,
+                        playing: playing_smooth,
+                        aspect: (host.width as f32) / (host.height as f32).max(1.0),
+                        vid_w: dec.width as f32,
+                        vid_h: dec.height as f32,
+                        _pad0: 0.0,
+                        _pad1: 0.0,
+                    };
+                    // DirectComposition is always composited on DWM VSync; PTS sleep paces frames cleanly.
+                    renderer.render_frame(&params, Some(surface), 0);
+                    last_video_render = Instant::now();
+                }
+
                 let target_elapsed = Duration::from_nanos((pts as u64) * 100);
                 let wall_elapsed = dec.start_wall.elapsed();
-                if target_elapsed > wall_elapsed {
-                    let wait = (target_elapsed - wall_elapsed)
-                        .min(Duration::from_millis(100))
-                        .saturating_sub(Duration::from_millis(1));
-                    if wait >= Duration::from_millis(1) {
-                        std::thread::sleep(wait);
-                    }
+                if target_elapsed > wall_elapsed + Duration::from_millis(1) {
+                    let wait = (target_elapsed - wall_elapsed).min(Duration::from_millis(100));
+                    wait_timer.sleep_pumping(wait);
+                } else if wall_elapsed > target_elapsed + Duration::from_millis(80) {
+                    // Re-anchor instead of running a zero-sleep catch-up loop after stalls/sleep.
+                    dec.start_wall = Instant::now() - target_elapsed;
+                    wait_timer.sleep_pumping(Duration::from_millis(4));
                 }
             } else {
-                std::thread::sleep(Duration::from_millis(16));
+                wait_timer.sleep_pumping(Duration::from_millis(16));
             }
         } else if is_shader {
             let sync_interval: UINT = if on_battery && cfg.throttle_on_battery {
@@ -1468,13 +2105,11 @@ fn wallpaper_thread_main(
             // Pure DXGI VSync pacing — zero sleep() jitter!
             renderer.render_frame(&params, None, sync_interval);
         } else {
-            std::thread::sleep(Duration::from_millis(180));
+            wait_timer.sleep_pumping(Duration::from_millis(180));
         }
     }
 
-    if timer_1ms_active {
-        unsafe { timeEndPeriod(1) };
-    }
+    drop(wait_timer);
     drop(active_video);
     drop(renderer);
     unsafe {
@@ -1557,6 +2192,43 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
 }
 "#;
 
+const VIDEO_NV12_PS: &str = r#"
+cbuffer Params : register(b0) {
+    float2 uResolution;
+    float2 uMouse;
+    float uTime;
+    float uCpu;
+    float uPlaying;
+    float uAspect;
+    float uVidW;
+    float uVidH;
+    float2 _pad;
+};
+Texture2D<float> uTexY : register(t0);
+Texture2D<float2> uTexUV : register(t1);
+SamplerState uSamp : register(s0);
+
+float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+    float vidAspect = max(uVidW, 1.0) / max(uVidH, 1.0);
+    float2 suv = uv;
+    if (uAspect > vidAspect) {
+        float scale = vidAspect / uAspect;
+        suv.y = (uv.y - 0.5) * scale + 0.5;
+    } else {
+        float scale = uAspect / vidAspect;
+        suv.x = (uv.x - 0.5) * scale + 0.5;
+    }
+    float y = (uTexY.Sample(uSamp, suv) - (16.0 / 255.0)) * (255.0 / 219.0);
+    float2 uvCh = (uTexUV.Sample(uSamp, suv) - float2(128.0 / 255.0, 128.0 / 255.0)) * (255.0 / 224.0);
+    float3 rgb = saturate(float3(
+        y + 1.5748 * uvCh.y,
+        y - 0.187324 * uvCh.x - 0.468124 * uvCh.y,
+        y + 1.8556 * uvCh.x
+    ));
+    return float4(rgb, 1.0);
+}
+"#;
+
 pub const SHADER_AURORA: &str = include_str!("../assets/wallpapers/Aurora.hlsl");
 pub const SHADER_NEBULA: &str = include_str!("../assets/wallpapers/Nebula.hlsl");
 pub const SHADER_STARFIELD: &str = include_str!("../assets/wallpapers/Starfield.hlsl");
@@ -1566,10 +2238,66 @@ pub const SHADER_CYBERGRID: &str = include_str!("../assets/wallpapers/CyberGrid.
 mod tests {
     use super::*;
 
+    /// Manager with no worker thread, so only the shared state is exercised.
+    fn test_manager(wallpapers_dir: PathBuf) -> WallpaperManager {
+        WallpaperManager {
+            wallpapers_dir,
+            config: WallpaperConfig::default(),
+            user_paused: false,
+            shared_cfg: Arc::new(Mutex::new((WallpaperConfig::default(), false, 1))),
+            shared_telemetry: Arc::default(),
+            last_pause_reason: Arc::default(),
+            last_error: Arc::default(),
+            stop: Arc::default(),
+            handle: None,
+        }
+    }
+
+    #[test]
+    fn only_media_changes_request_reload() {
+        // sync_config writes wallpaper.ini, so keep it out of the repo.
+        let dir = std::env::temp_dir().join(format!("fastmeter-wp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut mgr = test_manager(dir.clone());
+        let generation = |m: &WallpaperManager| m.shared_cfg.lock().unwrap().2;
+
+        mgr.config.pause_on_fullscreen = !mgr.config.pause_on_fullscreen;
+        mgr.sync_config();
+        mgr.config.throttle_on_battery = !mgr.config.throttle_on_battery;
+        mgr.sync_config();
+        mgr.config.pause_on_battery = !mgr.config.pause_on_battery;
+        mgr.sync_config();
+        assert_eq!(generation(&mgr), 1);
+        assert_eq!(mgr.shared_cfg.lock().unwrap().0, mgr.config);
+
+        mgr.toggle_enabled();
+        assert_eq!(generation(&mgr), 2);
+        let same = mgr.config.active.clone();
+        mgr.set_active(&same);
+        assert_eq!(generation(&mgr), 3);
+        mgr.set_active("Nebula.hlsl");
+        assert_eq!(generation(&mgr), 4);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn toggle_pause_does_not_request_reload() {
+        let mut mgr = test_manager(PathBuf::new());
+        for expected in [true, false] {
+            mgr.toggle_pause();
+            let g = mgr.shared_cfg.lock().unwrap();
+            assert_eq!((g.1, g.2), (expected, 1));
+        }
+    }
+
     #[test]
     fn compile_all_builtin_shaders() {
         assert!(compile_hlsl(FULLSCREEN_VS, "vs_5_0").is_ok());
         assert!(compile_hlsl(VIDEO_COVER_PS, "ps_5_0").is_ok());
+        assert!(compile_hlsl(VIDEO_NV12_PS, "ps_5_0").is_ok());
+        assert_eq!(std::mem::size_of::<D3D11_SHADER_RESOURCE_VIEW_DESC>(), 24);
+        assert_eq!(std::mem::size_of::<D3D11_BOX>(), 24);
         for (name, src) in [
             ("Aurora", SHADER_AURORA),
             ("Nebula", SHADER_NEBULA),
@@ -1649,11 +2377,23 @@ mod tests {
         renderer
             .load_shader_source(SHADER_AURORA)
             .expect("Aurora shader failed to load");
-        let (tex, srv) = renderer
-            .create_video_texture(64, 64)
-            .expect("Video texture creation failed");
-        let zeros = vec![0u8; 64 * 64 * 4];
-        renderer.upload_video_frame(&tex, zeros.as_ptr(), 64 * 4);
+        let rgba_surf = renderer
+            .create_video_surface(64, 64, false)
+            .expect("RGBA video surface creation failed");
+        if let VideoSurface::Rgba { ref tex, .. } = rgba_surf {
+            let zeros = vec![0u8; 64 * 64 * 4];
+            renderer.upload_video_frame(tex, zeros.as_ptr(), 64 * 4);
+        }
+        let mut nv12_surf = renderer
+            .create_video_surface(64, 64, true)
+            .expect("NV12 video surface creation failed");
+        let nv12_zeros = vec![0u8; 64 * 64 * 3 / 2];
+        renderer.upload_nv12_cpu_frame(
+            &mut nv12_surf,
+            nv12_zeros.as_ptr(),
+            nv12_zeros.len() as u32,
+            64,
+        );
 
         let params = ShaderParams {
             res_x: 320.0,
@@ -1670,10 +2410,11 @@ mod tests {
             _pad1: 0.0,
         };
         renderer.render_frame(&params, None, 0);
-        renderer.render_frame(&params, Some(&srv), 0);
+        renderer.render_frame(&params, Some(&rgba_surf), 0);
+        renderer.render_frame(&params, Some(&nv12_surf), 0);
 
-        drop(srv);
-        drop(tex);
+        drop(rgba_surf);
+        drop(nv12_surf);
         drop(renderer);
         unsafe { DestroyWindow(hwnd) };
     }
