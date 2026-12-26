@@ -209,6 +209,12 @@ fn apply_widget_section(cfg: &mut SkinConfig, kv: &HashMap<String, String>) {
     if let Some(v) = get_f32(kv, "borderwidth") {
         cfg.border_width = v.max(0.0);
     }
+    if let Some(f) = get_str(kv, "fontface") {
+        let trimmed = f.trim();
+        if !trimmed.is_empty() {
+            cfg.font_face = Some(trimmed.to_string());
+        }
+    }
     if let Some(p) = get_str(kv, "position") {
         cfg.position = PositionMode::parse(p);
     }

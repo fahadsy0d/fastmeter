@@ -1,11 +1,14 @@
 //! Fast, native GDI+ Control Center dashboard for switching wallpapers, widgets, sizes, and settings.
 
 use crate::desktop_host::PauseReason;
-use crate::renderer::{draw_rounded_box, GpBrush, GpGraphics, RenderCache};
+use crate::renderer::{draw_rounded_box, GpBrush, GpGraphics, GpPath, RenderCache};
 use crate::skin::{Align, Color, FontWeight, SkinConfig};
+use crate::styles::{ThumbImage, DESKTOP_LOOKS, FONT_CHOICES};
 use crate::updater::{UpdateStatus, APP_VERSION};
 use crate::wallpaper::WallpaperConfig;
 use crate::win32::*;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 pub const CC_CLASS: &str = "FastMeterControlCenterClass";
 pub const CC_WIDTH: i32 = 660;
@@ -13,6 +16,7 @@ pub const CC_HEIGHT: i32 = 486;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcTab {
+    Looks,
     Wallpapers,
     Widgets,
     System,
@@ -24,12 +28,16 @@ pub enum CcAction {
     SwitchTab(CcTab),
     TogglePeek,
     TogglePanelHide,
+    // Looks & Fonts
+    ApplyLook(usize),
+    ApplyFont(String),
     // Wallpapers
     ToggleWpEnabled,
     ToggleWpPause,
     ToggleWpFullscreen,
     ToggleWpBatteryThrottle,
     ToggleWpBatteryPause,
+    AddWallpaperFile,
     OpenWallpapersDir,
     SelectWallpaper(String),
     // Widgets
@@ -74,6 +82,9 @@ pub struct CcViewModel<'a> {
     pub wp_pause_reason: PauseReason,
     pub wp_error: Option<&'a str>,
     pub wp_files: &'a [String],
+    pub wp_thumbs: &'a HashMap<String, Arc<ThumbImage>>,
+    pub active_look: Option<&'a str>,
+    pub active_font: &'a str,
     pub logon_task_enabled: bool,
     pub reg_startup_enabled: bool,
     pub hotkey_failures: &'a [&'static str],
@@ -200,9 +211,10 @@ pub fn render_control_center(
 
     // Sidebar tabs
     let tabs = [
-        (CcTab::Wallpapers, "Wallpapers", 78.0),
-        (CcTab::Widgets, "Widgets", 120.0),
-        (CcTab::System, "System & Keys", 162.0),
+        (CcTab::Looks, "Looks & Fonts", 76.0),
+        (CcTab::Wallpapers, "Wallpapers", 116.0),
+        (CcTab::Widgets, "Widgets", 156.0),
+        (CcTab::System, "System & Keys", 196.0),
     ];
     for (tab, label, ty) in tabs {
         let active = vm.tab == tab;
@@ -288,6 +300,7 @@ pub fn render_control_center(
 
     // Top bar title & close button
     let page_title = match vm.tab {
+        CcTab::Looks => "Desktop Looks & Fonts",
         CcTab::Wallpapers => "Live Wallpapers",
         CcTab::Widgets => "Desktop Widgets",
         CcTab::System => "Shortcuts & System",
@@ -365,6 +378,9 @@ pub fn render_control_center(
     cc.clip_y = None;
 
     match vm.tab {
+        CcTab::Looks => {
+            cc.max_scroll = render_looks_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+        }
         CcTab::Wallpapers => {
             cc.max_scroll = render_wallpapers_tab(&g, cache, cc, vm, cx, top_y, cw, s);
         }
@@ -381,6 +397,290 @@ pub fn render_control_center(
     if cc.hwnd != 0 {
         cc.surface.present(cc.hwnd, cc.screen_x, cc.screen_y);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_looks_tab(
+    g: &GpGraphics,
+    cache: &mut RenderCache,
+    cc: &mut ControlCenterWindow,
+    vm: &CcViewModel<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    s: f32,
+) -> f32 {
+    // Intro banner
+    draw_rounded_box(
+        g,
+        x * s,
+        y * s,
+        w * s,
+        46.0 * s,
+        11.0 * s,
+        Color::from_rgba(255, 255, 255, 10),
+        Color::from_rgba(255, 255, 255, 18),
+        1.0 * s,
+    );
+    draw_text(
+        g,
+        cache,
+        "1-Click Desktop Styles",
+        x + 14.0,
+        y + 7.0,
+        w - 130.0,
+        18.0,
+        s,
+        10.5,
+        FontWeight::Bold,
+        Color::from_rgba(241, 245, 249, 255),
+        Align::Near,
+    );
+    draw_text(
+        g,
+        cache,
+        "Applies matching glass card colors, bundled font & shader in one click.",
+        x + 14.0,
+        y + 25.0,
+        w - 130.0,
+        15.0,
+        s,
+        8.2,
+        FontWeight::Regular,
+        Color::from_rgba(148, 163, 184, 225),
+        Align::Near,
+    );
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        x + w - 108.0,
+        y + 9.0,
+        96.0,
+        28.0,
+        "Auto-Align",
+        false,
+        vm.hovered_idx,
+        CcAction::AutoAlignWidgets,
+    );
+
+    let clip_top = y + 54.0;
+    let clip_bottom = CC_HEIGHT as f32 - 12.0;
+    let mut cur_y = y + 58.0 - vm.scroll_y;
+
+    cc.clip_y = Some((clip_top, clip_bottom));
+    unsafe {
+        GdipSetClipRect(
+            g.0,
+            (x - 2.0) * s,
+            clip_top * s,
+            (w + 4.0) * s,
+            (clip_bottom - clip_top) * s,
+            COMBINE_MODE_REPLACE,
+        );
+    }
+
+    let col_w = (w - 12.0) * 0.5;
+    let card_h = 74.0f32;
+    for (idx, look) in DESKTOP_LOOKS.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let cx = x + (col as f32) * (col_w + 12.0);
+        let cy = cur_y + (row as f32) * (card_h + 10.0);
+        if cy + card_h <= clip_top || cy >= clip_bottom {
+            continue;
+        }
+
+        let is_active = vm.active_look == Some(look.id);
+        let hb_idx = cc.hit_boxes.len();
+        let hovered = vm.hovered_idx == Some(hb_idx);
+        let fill = if is_active {
+            Color::from_rgba(56, 189, 248, 28)
+        } else if hovered {
+            Color::from_rgba(255, 255, 255, 18)
+        } else {
+            Color::from_rgba(255, 255, 255, 9)
+        };
+        let border = if is_active {
+            look.accent.with_alpha(210)
+        } else {
+            Color::from_rgba(255, 255, 255, 22)
+        };
+        draw_rounded_box(
+            g,
+            cx * s,
+            cy * s,
+            col_w * s,
+            card_h * s,
+            11.0 * s,
+            fill,
+            border,
+            (if is_active { 1.5 } else { 1.0 }) * s,
+        );
+
+        // Mini desktop preview swatch (gradient backdrop + frosted widget pill)
+        let sx = cx + 10.0;
+        let sy = cy + 11.0;
+        let sw = 54.0;
+        let sh = 52.0;
+        draw_rounded_box(
+            g,
+            sx * s,
+            sy * s,
+            sw * s,
+            sh * s,
+            9.0 * s,
+            look.preview_a,
+            Color::from_rgba(255, 255, 255, 55),
+            1.0 * s,
+        );
+        draw_rounded_box(
+            g,
+            (sx + 20.0) * s,
+            (sy + 20.0) * s,
+            (sw - 22.0) * s,
+            (sh - 22.0) * s,
+            7.0 * s,
+            look.preview_b.with_alpha(205),
+            Color::TRANSPARENT,
+            0.0,
+        );
+        let card_bg = Color::parse(look.bg_color).unwrap_or(Color::from_rgba(20, 24, 36, 180));
+        let card_bd = Color::parse(look.border_color).unwrap_or(Color::from_rgba(255, 255, 255, 60));
+        draw_rounded_box(
+            g,
+            (sx + 8.0) * s,
+            (sy + 12.0) * s,
+            38.0 * s,
+            26.0 * s,
+            5.0 * s,
+            card_bg,
+            card_bd,
+            1.0 * s,
+        );
+
+        draw_text(
+            g,
+            cache,
+            look.name,
+            cx + 72.0,
+            cy + 11.0,
+            col_w - 80.0,
+            19.0,
+            s,
+            10.5,
+            FontWeight::Bold,
+            Color::from_rgba(244, 247, 255, 255),
+            Align::Near,
+        );
+        draw_text(
+            g,
+            cache,
+            look.tagline,
+            cx + 72.0,
+            cy + 31.0,
+            col_w - 80.0,
+            16.0,
+            s,
+            8.0,
+            FontWeight::Regular,
+            Color::from_rgba(148, 163, 184, 225),
+            Align::Near,
+        );
+        draw_text(
+            g,
+            cache,
+            if is_active {
+                "ACTIVE LOOK"
+            } else {
+                look.font_face
+            },
+            cx + 72.0,
+            cy + 49.0,
+            col_w - 80.0,
+            15.0,
+            s,
+            8.0,
+            FontWeight::Bold,
+            if is_active {
+                look.accent
+            } else {
+                Color::from_rgba(186, 200, 224, 185)
+            },
+            Align::Near,
+        );
+
+        cc.push_hit_box(cx, cy, col_w, card_h, CcAction::ApplyLook(idx));
+    }
+
+    let look_rows = DESKTOP_LOOKS.len().div_ceil(2);
+    cur_y += (look_rows as f32) * (card_h + 10.0) + 6.0;
+
+    // 1-Click Bundled Font Picker section
+    if cur_y + 72.0 > clip_top && cur_y < clip_bottom {
+        draw_rounded_box(
+            g,
+            x * s,
+            cur_y * s,
+            w * s,
+            72.0 * s,
+            11.0 * s,
+            Color::from_rgba(255, 255, 255, 9),
+            Color::from_rgba(255, 255, 255, 18),
+            1.0 * s,
+        );
+        draw_text(
+            g,
+            cache,
+            "Widget Font (Bundled OFL — Applies Instantly Across All Widgets)",
+            x + 12.0,
+            cur_y + 9.0,
+            w - 24.0,
+            16.0,
+            s,
+            8.8,
+            FontWeight::Bold,
+            Color::from_rgba(226, 232, 240, 240),
+            Align::Near,
+        );
+        let btn_gap = 6.0;
+        let btn_w = (w - 24.0 - btn_gap * ((FONT_CHOICES.len() as f32) - 1.0))
+            / (FONT_CHOICES.len() as f32);
+        for (i, &(full_name, short_label)) in FONT_CHOICES.iter().enumerate() {
+            let bx = x + 12.0 + (i as f32) * (btn_w + btn_gap);
+            let active = vm.active_font.eq_ignore_ascii_case(full_name);
+            draw_pill_button(
+                g,
+                cache,
+                cc,
+                bx,
+                cur_y + 32.0,
+                btn_w,
+                28.0,
+                short_label,
+                active,
+                vm.hovered_idx,
+                CcAction::ApplyFont(full_name.to_string()),
+            );
+        }
+    }
+    cur_y += 80.0;
+
+    cc.clip_y = None;
+    unsafe { GdipResetClip(g.0) };
+
+    let content_bottom = cur_y + vm.scroll_y;
+    let max_scroll = (content_bottom - clip_bottom).max(0.0);
+    draw_scrollbar(
+        g,
+        x + w + 4.0,
+        clip_top,
+        clip_bottom - clip_top,
+        vm.scroll_y,
+        max_scroll,
+        s,
+    );
+    max_scroll
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -545,8 +845,55 @@ fn render_wallpapers_tab(
             (if is_active { 1.5 } else { 1.0 }) * s,
         );
 
-        // Preview swatch
-        draw_wallpaper_swatch(g, cx + 10.0, cy + 12.0, 44.0, 44.0, s, fname);
+        // Preview thumbnail (real Shell video/image frame or procedural shader preview)
+        let thumb_x = cx + 8.0;
+        let thumb_y = cy + 8.0;
+        let thumb_w = 78.0;
+        let thumb_h = 52.0;
+        if let Some(thumb) = vm.wp_thumbs.get(fname) {
+            if let Some(img_ptr) = cache.get_thumb_image(fname, thumb) {
+                if let Some(clip_path) =
+                    GpPath::rounded_rect(thumb_x * s, thumb_y * s, thumb_w * s, thumb_h * s, 7.0 * s)
+                {
+                    unsafe {
+                        // Intersect with outer scroll clip so scrolled cards never bleed over header.
+                        GdipSetClipPath(g.0, clip_path.0, 1 /* COMBINE_MODE_INTERSECT */);
+                        GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
+                        GdipDrawImageRectI(
+                            g.0,
+                            img_ptr,
+                            (thumb_x * s).round() as i32,
+                            (thumb_y * s).round() as i32,
+                            (thumb_w * s).round().max(1.0) as i32,
+                            (thumb_h * s).round().max(1.0) as i32,
+                        );
+                        GdipSetClipRect(
+                            g.0,
+                            (x - 2.0) * s,
+                            clip_top * s,
+                            (w + 4.0) * s,
+                            (clip_bottom - clip_top) * s,
+                            COMBINE_MODE_REPLACE,
+                        );
+                    }
+                    draw_rounded_box(
+                        g,
+                        thumb_x * s,
+                        thumb_y * s,
+                        thumb_w * s,
+                        thumb_h * s,
+                        7.0 * s,
+                        Color::TRANSPARENT,
+                        Color::from_rgba(255, 255, 255, 42),
+                        1.0 * s,
+                    );
+                }
+            } else {
+                draw_wallpaper_swatch(g, thumb_x, thumb_y, thumb_w, thumb_h, s, fname);
+            }
+        } else {
+            draw_wallpaper_swatch(g, thumb_x, thumb_y, thumb_w, thumb_h, s, fname);
+        }
 
         let is_shader = fname.to_ascii_lowercase().ends_with(".hlsl");
         let display = fname
@@ -557,12 +904,12 @@ fn render_wallpapers_tab(
             g,
             cache,
             display,
-            cx + 64.0,
+            cx + 94.0,
             cy + 14.0,
-            col_w - 74.0,
+            col_w - 102.0,
             20.0,
             s,
-            11.0,
+            10.5,
             FontWeight::Bold,
             Color::from_rgba(241, 245, 249, 255),
             Align::Near,
@@ -573,13 +920,13 @@ fn render_wallpapers_tab(
             if is_active {
                 "ACTIVE"
             } else if is_shader {
-                "GPU Shader • 60+ FPS"
+                "GPU Shader"
             } else {
                 "Video Wallpaper"
             },
-            cx + 64.0,
+            cx + 94.0,
             cy + 36.0,
-            col_w - 74.0,
+            col_w - 102.0,
             16.0,
             s,
             8.5,
@@ -635,9 +982,22 @@ fn render_wallpapers_tab(
             cc,
             x,
             cur_y + 4.0,
-            188.0,
+            168.0,
             30.0,
-            "+ Open Wallpapers Folder",
+            "+ Add Wallpaper...",
+            true,
+            vm.hovered_idx,
+            CcAction::AddWallpaperFile,
+        );
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            x + 178.0,
+            cur_y + 4.0,
+            176.0,
+            30.0,
+            "Open Wallpapers Folder",
             false,
             vm.hovered_idx,
             CcAction::OpenWallpapersDir,
@@ -1550,10 +1910,11 @@ mod tests {
             "loop.mp4".to_string(),
         ];
 
-        // 1. Wallpapers tab
-        cc.tab = CcTab::Wallpapers;
-        let vm_wp = CcViewModel {
-            tab: CcTab::Wallpapers,
+        let empty_thumbs: HashMap<String, Arc<ThumbImage>> = HashMap::new();
+        // 0. Looks tab
+        cc.tab = CcTab::Looks;
+        let vm_looks = CcViewModel {
+            tab: CcTab::Looks,
             scroll_y: 0.0,
             hovered_idx: None,
             peeking: false,
@@ -1568,11 +1929,25 @@ mod tests {
             wp_pause_reason: PauseReason::None,
             wp_error: None,
             wp_files: &wp_files,
+            wp_thumbs: &empty_thumbs,
+            active_look: Some("frosted-glass"),
+            active_font: "Plus Jakarta Sans",
             logon_task_enabled: true,
             reg_startup_enabled: false,
             hotkey_failures: &[],
             update_status: &UpdateStatus::Idle,
         };
+        render_control_center(&mut cc, &vm_looks, &mut cache);
+        assert!(cc.hit_boxes.iter().any(|h| h.action == CcAction::ApplyLook(0)));
+        assert!(cc
+            .hit_boxes
+            .iter()
+            .any(|h| h.action == CcAction::ApplyFont("Outfit".to_string())));
+
+        // 1. Wallpapers tab
+        cc.tab = CcTab::Wallpapers;
+        let mut vm_wp = vm_looks.clone();
+        vm_wp.tab = CcTab::Wallpapers;
         render_control_center(&mut cc, &vm_wp, &mut cache);
         assert!(cc.hit_boxes.iter().any(|h| h.action == CcAction::Close));
         assert!(cc
@@ -1650,6 +2025,7 @@ mod tests {
             ..Default::default()
         };
         let wp_files: Vec<String> = (0..12).map(|i| format!("w{i}.hlsl")).collect();
+        let empty_thumbs: HashMap<String, Arc<ThumbImage>> = HashMap::new();
         let vm = CcViewModel {
             tab: CcTab::Wallpapers,
             scroll_y: 85.0,
@@ -1666,6 +2042,9 @@ mod tests {
             wp_pause_reason: PauseReason::None,
             wp_error: None,
             wp_files: &wp_files,
+            wp_thumbs: &empty_thumbs,
+            active_look: None,
+            active_font: "Segoe UI",
             logon_task_enabled: false,
             reg_startup_enabled: false,
             hotkey_failures: &[],

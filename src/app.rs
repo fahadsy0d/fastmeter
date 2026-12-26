@@ -15,6 +15,7 @@ use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
+use crate::styles::{pick_wallpaper_file, ThumbCache, DESKTOP_LOOKS};
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
 use crate::win32::*;
@@ -106,6 +107,8 @@ pub struct AppState {
     pub wallpapers_dir: PathBuf,
     pub all_skins: Vec<SkinConfig>,
     pub wallpaper_files: Vec<String>,
+    pub thumb_cache: ThumbCache,
+    pub active_look: Option<String>,
     pub widgets: Vec<Box<WidgetInstance>>,
     pub sampler: SystemSampler,
     pub need_cpu: bool,
@@ -159,6 +162,8 @@ impl AppState {
             wallpapers_dir,
             all_skins: Vec::new(),
             wallpaper_files: Vec::new(),
+            thumb_cache: ThumbCache::new(),
+            active_look: None,
             widgets: Vec::new(),
             sampler: SystemSampler::new(0.0),
             need_cpu: false,
@@ -1557,7 +1562,7 @@ impl AppState {
             dpi_scale,
             screen_x: sx,
             screen_y: sy,
-            tab: CcTab::Wallpapers,
+            tab: CcTab::Looks,
             scroll_y: 0.0,
             max_scroll: 0.0,
             hovered_idx: None,
@@ -1568,6 +1573,12 @@ impl AppState {
             clip_y: None,
         });
 
+        self.thumb_cache.ensure_for_files(
+            &self.wallpapers_dir,
+            &self.wallpaper_files,
+            hwnd,
+            WM_THUMB_READY,
+        );
         self.repaint_control_center();
         unsafe {
             SetWindowPos(hwnd, HWND_TOPMOST, sx, sy, phys_w, phys_h, SWP_SHOWWINDOW);
@@ -1604,6 +1615,12 @@ impl AppState {
             .map(|w| w.current_pause_reason())
             .unwrap_or(crate::desktop_host::PauseReason::None);
         let wp_error = self.wallpaper.as_ref().and_then(|w| w.last_error());
+        let wp_thumbs = self.thumb_cache.snapshot();
+        let active_font = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.font_face.as_deref())
+            .unwrap_or("Segoe UI");
 
         let vm = CcViewModel {
             tab: cc.tab,
@@ -1621,6 +1638,9 @@ impl AppState {
             wp_pause_reason,
             wp_error: wp_error.as_deref(),
             wp_files: &self.wallpaper_files,
+            wp_thumbs: &wp_thumbs,
+            active_look: self.active_look.as_deref(),
+            active_font,
             logon_task_enabled: self.cached_logon_task,
             reg_startup_enabled: self.cached_reg_autostart,
             hotkey_failures: &self.hotkey_failures,
@@ -1638,11 +1658,72 @@ impl AppState {
             CcAction::SwitchTab(tab) => {
                 if matches!(tab, CcTab::Wallpapers) {
                     self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    if let Some(ref cc) = self.control_center {
+                        self.thumb_cache.ensure_for_files(
+                            &self.wallpapers_dir,
+                            &self.wallpaper_files,
+                            cc.hwnd,
+                            WM_THUMB_READY,
+                        );
+                    }
                 }
                 if let Some(ref mut cc) = self.control_center {
                     cc.tab = tab;
                     cc.scroll_y = 0.0;
                     cc.hovered_idx = None;
+                }
+            }
+            CcAction::ApplyLook(idx) => {
+                if let Some(look) = DESKTOP_LOOKS.get(idx) {
+                    self.active_look = Some(look.id.to_string());
+                    let paths: Vec<PathBuf> =
+                        self.all_skins.iter().map(|s| s.path.clone()).collect();
+                    for path in paths {
+                        let _ = update_widget_keys_in_ini(
+                            &path,
+                            &[
+                                ("BackgroundColor", look.bg_color.to_string()),
+                                ("BorderColor", look.border_color.to_string()),
+                                ("CornerRadius", look.corner_radius.to_string()),
+                                ("FontFace", look.font_face.to_string()),
+                            ],
+                        );
+                    }
+                    if let Some(ref mut wp) = self.wallpaper {
+                        wp.set_active(look.wallpaper);
+                    }
+                    self.reload_skins(false);
+                }
+            }
+            CcAction::ApplyFont(face) => {
+                let paths: Vec<PathBuf> = self.all_skins.iter().map(|s| s.path.clone()).collect();
+                for path in paths {
+                    let _ = update_widget_keys_in_ini(&path, &[("FontFace", face.clone())]);
+                }
+                self.reload_skins(false);
+            }
+            CcAction::AddWallpaperFile => {
+                let owner = self.control_center.as_ref().map(|c| c.hwnd).unwrap_or(0);
+                if let Some(src) = pick_wallpaper_file(owner) {
+                    if let Some(fname) = src.file_name().and_then(|n| n.to_str()) {
+                        let _ = std::fs::create_dir_all(&self.wallpapers_dir);
+                        let dst = self.wallpapers_dir.join(fname);
+                        let ok = src == dst || std::fs::copy(&src, &dst).is_ok();
+                        if ok {
+                            self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                            if let Some(ref cc) = self.control_center {
+                                self.thumb_cache.ensure_for_files(
+                                    &self.wallpapers_dir,
+                                    &self.wallpaper_files,
+                                    cc.hwnd,
+                                    WM_THUMB_READY,
+                                );
+                            }
+                            if let Some(ref mut wp) = self.wallpaper {
+                                wp.set_active(fname);
+                            }
+                        }
+                    }
                 }
             }
             CcAction::TogglePeek => self.toggle_peek(),
@@ -2556,6 +2637,10 @@ unsafe extern "system" fn cc_wnd_proc(
             0
         }
         WM_ERASEBKGND => 1,
+        WM_THUMB_READY => {
+            unsafe { (*app_ptr).repaint_control_center() };
+            0
+        }
         WM_CLOSE => {
             unsafe { (*app_ptr).close_control_center() };
             0

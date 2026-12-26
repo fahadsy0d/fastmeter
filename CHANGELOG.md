@@ -2,7 +2,23 @@
 
 All notable changes to **FastMeter** are documented in this file.
 
-## [Unreleased] — Review Remediation & Hardening (since `b108aeb`)
+## [Unreleased] — GPU Video Pipeline, 1-Click Desktop Looks, Bundled Fonts & Wallpaper Thumbnails
+
+### Added — 1-Click Desktop Styles ("Looks"), Bundled Fonts & Wallpaper Thumbnails
+- **1-Click Desktop Looks (`Looks & Fonts` tab in Control Center):** Added 5 curated desktop styles in [src/styles.rs](src/styles.rs) and [src/control_center.rs](src/control_center.rs) — **Frosted Glass**, **Zen Minimal**, **Stealth Noir**, **Cozy Lo-Fi**, and **Cyberpunk HUD** — each applying matching widget glass colors, corner radius, bundled font, and shader wallpaper in one click.
+- **Bundled SIL OFL Fonts (Zero Install / Zero Admin):** Bundled **Plus Jakarta Sans**, **Outfit**, **Figtree**, and **JetBrains Mono** (Regular + Bold static `.ttf` files in [assets/fonts/](assets/fonts/)) loaded privately via GDI+ `GdipNewPrivateFontCollection` / `GdipPrivateAddMemoryFont` in [src/renderer.rs](src/renderer.rs), plus a 1-click font switcher across all widgets (`[Widget] FontFace=...` override in [src/skin.rs](src/skin.rs) & [src/ini.rs](src/ini.rs)).
+- **Real Wallpaper Thumbnails:** Added background `ThumbCache` in [src/styles.rs](src/styles.rs) using Windows Shell `IShellItemImageFactory::GetImage` for real video/image frame previews and procedural previews for `.hlsl` shaders, rendered with rounded clipping inside Control Center's Wallpapers tab without blocking the UI thread (`WM_THUMB_READY`).
+- **Native `+ Add Wallpaper...` File Picker:** Added `comdlg32::GetOpenFileNameW` picker so users can add `.mp4`/`.webm`/`.mkv`/`.mov`/`.hlsl` wallpapers directly inside Control Center without manually opening folders.
+
+### Improved — GPU DXVA Video Performance, Responsiveness & Network Accuracy (`#2`, `#7`)
+- **Zero-Copy GPU DXVA NV12 Decoding ([src/wallpaper.rs](src/wallpaper.rs), [src/win32.rs](src/win32.rs)):** Switched Media Foundation video decoding from CPU `RGB32` (`~11.9%` CPU / `~833 MB` commit on 4K MP4s) to hardware DXVA `NV12` via `IMFDXGIDeviceManager` + `CopySubresourceRegion` + `VIDEO_NV12_PS` BT.709 GPU shader (`~0.5%` CPU, `~544 MB` lower commit), with clean fallback when NV12 surface creation fails.
+- **Zero-Hiccup Wallpaper & UI Responsiveness:** Replaced blocking sleeps on the wallpaper thread with `MsgWaitForMultipleObjectsEx` message pumping (`< 0.5 ms` HWND latency vs `33.7 ms`), limited DXGI queue latency (`IDXGIDevice1::SetMaximumFrameLatency(1)`, `BufferCount: 2`), fixed video PTS drift/pause recovery & `15 fps` battery throttling, and cached WLAN SSID lookups for `3 s` in [src/metrics.rs](src/metrics.rs).
+- **Live Wallpaper Controls (Role 2):** Released `shared_cfg` lock before media reloads, kept media/PTS alive across pause/resume, and applied non-media settings (`PauseOnFullscreen`, `ThrottleOnBattery`, `PauseOnBattery`) live without reloading video.
+- **Accurate Network Speeds (`#2`):** Integrated primary-interface deltas over `>= 0.85 s` windows and displayed speeds in `Mbps` / `Kbps`.
+
+---
+
+## [0.1.0-rc] — Review Remediation & Hardening (since `b108aeb`)
 
 This update addresses the code review findings across memory safety, self-update security, UI responsiveness, multi-monitor DPI handling, audio/telemetry correctness, installer behavior, and CI automation.
 

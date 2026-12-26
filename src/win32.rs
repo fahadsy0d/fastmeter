@@ -76,6 +76,7 @@ pub const WM_TRAYICON: UINT = WM_APP + 1;
 pub const WM_OPEN_CONTROL_CENTER: UINT = WM_APP + 2;
 pub const WM_UPDATE_NOTIFY: UINT = WM_APP + 3;
 pub const WM_RELOAD_SKINS: UINT = WM_APP + 4;
+pub const WM_THUMB_READY: UINT = WM_APP + 5;
 pub const VK_ESCAPE: WPARAM = 0x1B;
 pub const VK_MENU: i32 = 0x12;
 pub const SPI_GETWORKAREA: UINT = 0x0030;
@@ -910,12 +911,34 @@ pub struct MONITORINFO {
     pub dwFlags: DWORD,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BITMAP {
+    pub bmType: i32,
+    pub bmWidth: i32,
+    pub bmHeight: i32,
+    pub bmWidthBytes: i32,
+    pub bmPlanes: WORD,
+    pub bmBitsPixel: WORD,
+    pub bmBits: *mut c_void,
+}
+
 #[link(name = "gdi32")]
 unsafe extern "system" {
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
     pub fn DeleteDC(hdc: HDC) -> BOOL;
     pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     pub fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    pub fn GetObjectW(h: HGDIOBJ, c: i32, pv: *mut c_void) -> i32;
+    pub fn GetDIBits(
+        hdc: HDC,
+        hbm: HBITMAP,
+        start: UINT,
+        cLines: UINT,
+        lpvBits: *mut c_void,
+        lpbmi: *mut BITMAPINFO,
+        usage: UINT,
+    ) -> i32;
     pub fn CreateDIBSection(
         hdc: HDC,
         pbmi: *const BITMAPINFO,
@@ -1004,6 +1027,13 @@ unsafe extern "system" {
         name: *const u16,
         fontCollection: *mut c_void,
         fontFamily: *mut *mut c_void,
+    ) -> i32;
+    pub fn GdipNewPrivateFontCollection(fontCollection: *mut *mut c_void) -> i32;
+    pub fn GdipDeletePrivateFontCollection(fontCollection: *mut *mut c_void) -> i32;
+    pub fn GdipPrivateAddMemoryFont(
+        fontCollection: *mut c_void,
+        memory: *const c_void,
+        length: i32,
     ) -> i32;
     pub fn GdipGetGenericFontFamilySansSerif(nativeFamily: *mut *mut c_void) -> i32;
     pub fn GdipDeleteFontFamily(fontFamily: *mut c_void) -> i32;
@@ -1106,6 +1136,48 @@ unsafe extern "system" {
         nShowCmd: i32,
     ) -> HINSTANCE;
     pub fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+    pub fn SHCreateItemFromParsingName(
+        pszPath: *const u16,
+        pbc: *mut c_void,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> i32;
+}
+
+pub const OFN_FILEMUSTEXIST: DWORD = 0x0000_1000;
+pub const OFN_PATHMUSTEXIST: DWORD = 0x0000_0800;
+pub const OFN_NOCHANGEDIR: DWORD = 0x0000_0008;
+
+#[repr(C)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: DWORD,
+    pub hwndOwner: HWND,
+    pub hInstance: HINSTANCE,
+    pub lpstrFilter: *const u16,
+    pub lpstrCustomFilter: *mut u16,
+    pub nMaxCustFilter: DWORD,
+    pub nFilterIndex: DWORD,
+    pub lpstrFile: *mut u16,
+    pub nMaxFile: DWORD,
+    pub lpstrFileTitle: *mut u16,
+    pub nMaxFileTitle: DWORD,
+    pub lpstrInitialDir: *const u16,
+    pub lpstrTitle: *const u16,
+    pub Flags: DWORD,
+    pub nFileOffset: WORD,
+    pub nFileExtension: WORD,
+    pub lpstrDefExt: *const u16,
+    pub lCustData: LPARAM,
+    pub lpfnHook: *const c_void,
+    pub lpTemplateName: *const u16,
+    pub pvReserved: *mut c_void,
+    pub dwReserved: DWORD,
+    pub FlagsEx: DWORD,
+}
+
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    pub fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> BOOL;
 }
 
 #[link(name = "iphlpapi")]

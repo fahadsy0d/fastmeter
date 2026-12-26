@@ -1,0 +1,13 @@
+Bundled UI Fonts License Notice
+=================================
+
+The font files in this directory are licensed under the SIL Open Font License,
+Version 1.1 (OFL-1.1), which permits free commercial and non-commercial use,
+embedding, and redistribution:
+
+- Plus Jakarta Sans (PlusJakartaSans-Regular.ttf, PlusJakartaSans-Bold.ttf)
+- Outfit (Outfit-Regular.ttf, Outfit-Bold.ttf)
+- Figtree (Figtree-Regular.ttf, Figtree-Bold.ttf)
+- JetBrains Mono (JetBrainsMono-Regular.ttf, JetBrainsMono-Bold.ttf)
+
+Full SIL OFL 1.1 license text: https://openfontlicense.org/open-font-license-official-text/

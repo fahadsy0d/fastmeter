@@ -7,6 +7,7 @@ use crate::metrics::{interpolate_text, MeasureSample};
 use crate::skin::{
     Align, ButtonAction, ButtonIcon, Color, FontWeight, MeterKind, Orientation, SkinConfig,
 };
+use crate::styles::{ThumbImage, BUNDLED_FONT_BYTES};
 use crate::win32::*;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
@@ -76,9 +77,9 @@ impl Drop for GpPen {
     }
 }
 
-struct GpPath(*mut c_void);
+pub(crate) struct GpPath(pub(crate) *mut c_void);
 impl GpPath {
-    fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Self> {
+    pub(crate) fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Self> {
         let mut p = ptr::null_mut();
         if unsafe { GdipCreatePath(FILL_MODE_ALTERNATE, &mut p) } != 0 || p.is_null() {
             return None;
@@ -113,9 +114,17 @@ impl Drop for GpPath {
 
 pub struct GpFontFamily(*mut c_void);
 impl GpFontFamily {
-    fn from_name_or_fallback(name: &str) -> Option<Self> {
+    fn from_name_or_fallback(name: &str, private_collection: *mut c_void) -> Option<Self> {
         let wide = to_wide(name);
         let mut ff = ptr::null_mut();
+        if !private_collection.is_null()
+            && unsafe {
+                GdipCreateFontFamilyFromName(wide.as_ptr(), private_collection, &mut ff)
+            } == 0
+            && !ff.is_null()
+        {
+            return Some(Self(ff));
+        }
         if unsafe { GdipCreateFontFamilyFromName(wide.as_ptr(), ptr::null_mut(), &mut ff) } == 0
             && !ff.is_null()
         {
@@ -201,16 +210,61 @@ impl Drop for GpCoverBitmap {
     }
 }
 
-/// Persistent GDI+ font, brush, string format & decoded cover art cache shared across widgets and frames.
-#[derive(Default)]
+struct GpThumbBitmap {
+    img: *mut c_void,
+    _thumb: Arc<ThumbImage>,
+}
+
+impl Drop for GpThumbBitmap {
+    fn drop(&mut self) {
+        if !self.img.is_null() {
+            unsafe { GdipDisposeImage(self.img) };
+        }
+    }
+}
+
+/// Persistent GDI+ font, brush, string format & decoded cover/thumbnail cache shared across widgets and frames.
 pub struct RenderCache {
-    families: HashMap<String, GpFontFamily>,
     fonts: HashMap<(String, u32, u8), GpFont>,
     font_order: VecDeque<(String, u32, u8)>,
+    families: HashMap<String, GpFontFamily>,
+    private_fonts: *mut c_void,
+    private_fonts_init: bool,
     formats: HashMap<(u8, u8), GpStringFormat>,
     brushes: HashMap<u32, GpBrush>,
     brush_order: VecDeque<u32>,
     cover_bmp: Option<(u64, GpCoverBitmap)>,
+    thumb_bmps: HashMap<String, GpThumbBitmap>,
+}
+
+impl Default for RenderCache {
+    fn default() -> Self {
+        Self {
+            fonts: HashMap::new(),
+            font_order: VecDeque::new(),
+            families: HashMap::new(),
+            private_fonts: ptr::null_mut(),
+            private_fonts_init: false,
+            formats: HashMap::new(),
+            brushes: HashMap::new(),
+            brush_order: VecDeque::new(),
+            cover_bmp: None,
+            thumb_bmps: HashMap::new(),
+        }
+    }
+}
+
+impl Drop for RenderCache {
+    fn drop(&mut self) {
+        self.fonts.clear();
+        self.families.clear();
+        self.thumb_bmps.clear();
+        self.cover_bmp = None;
+        if !self.private_fonts.is_null() {
+            unsafe { GdipDeletePrivateFontCollection(&mut self.private_fonts) };
+            self.private_fonts = ptr::null_mut();
+        }
+    }
 }
 
 impl RenderCache {
@@ -268,12 +322,72 @@ impl RenderCache {
         self.cover_bmp.as_ref().map(|(_, c)| c.img)
     }
 
+    pub(crate) fn get_thumb_image(
+        &mut self,
+        key: &str,
+        thumb: &Arc<ThumbImage>,
+    ) -> Option<*mut c_void> {
+        if let Some(cached) = self.thumb_bmps.get(key) {
+            if Arc::ptr_eq(&cached._thumb, thumb) {
+                return Some(cached.img);
+            }
+        }
+        let expected = (thumb.width as usize) * (thumb.height as usize) * 4;
+        if thumb.width == 0 || thumb.height == 0 || thumb.pbgra.len() < expected {
+            return None;
+        }
+        let owned = Arc::clone(thumb);
+        let mut img = ptr::null_mut();
+        let status = unsafe {
+            GdipCreateBitmapFromScan0(
+                owned.width as i32,
+                owned.height as i32,
+                (owned.width * 4) as i32,
+                PIXEL_FORMAT_32BPP_PARGB,
+                owned.pbgra.as_ptr() as *mut u8,
+                &mut img,
+            )
+        };
+        if status != 0 || img.is_null() {
+            return None;
+        }
+        self.thumb_bmps.insert(
+            key.to_string(),
+            GpThumbBitmap {
+                img,
+                _thumb: owned,
+            },
+        );
+        self.thumb_bmps.get(key).map(|c| c.img)
+    }
+
+    fn ensure_private_fonts(&mut self) {
+        if self.private_fonts_init {
+            return;
+        }
+        self.private_fonts_init = true;
+        let mut coll = ptr::null_mut();
+        if unsafe { GdipNewPrivateFontCollection(&mut coll) } == 0 && !coll.is_null() {
+            for bytes in BUNDLED_FONT_BYTES {
+                unsafe {
+                    GdipPrivateAddMemoryFont(
+                        coll,
+                        bytes.as_ptr() as *const c_void,
+                        bytes.len() as i32,
+                    );
+                }
+            }
+            self.private_fonts = coll;
+        }
+    }
+
     pub(crate) fn get_font(
         &mut self,
         face: &str,
         px_size: f32,
         weight: FontWeight,
     ) -> Option<*const c_void> {
+        self.ensure_private_fonts();
         let w_key = match weight {
             FontWeight::Regular => 0u8,
             FontWeight::Bold => 1u8,
@@ -284,7 +398,7 @@ impl RenderCache {
             return Some(f.0);
         }
         if !self.families.contains_key(face) {
-            if let Some(ff) = GpFontFamily::from_name_or_fallback(face) {
+            if let Some(ff) = GpFontFamily::from_name_or_fallback(face, self.private_fonts) {
                 self.families.insert(face.to_string(), ff);
             }
         }
@@ -644,9 +758,10 @@ pub fn render_skin(
                 if rendered.is_empty() {
                     continue;
                 }
+                let eff_face = skin.font_face.as_deref().unwrap_or(font_face.as_str());
                 let px_size = (*font_size) * 1.3333 * s;
                 if let (Some(font_ptr), Some(sf_ptr), Some(brush)) = (
-                    cache.get_font(font_face, px_size, *font_weight),
+                    cache.get_font(eff_face, px_size, *font_weight),
                     cache.get_format(*h_align, *v_align),
                     cache.get_brush(eff_color),
                 ) {

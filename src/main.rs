@@ -11,6 +11,7 @@ mod media;
 mod metrics;
 mod renderer;
 mod skin;
+mod styles;
 mod updater;
 mod wallpaper;
 mod win32;
