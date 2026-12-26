@@ -516,6 +516,19 @@ pub fn render_skin(
                 text_color,
                 sub_color,
             } => {
+                let eff_text = skin.text_color.unwrap_or(*text_color);
+                let eff_sub = skin.subtext_color.unwrap_or(*sub_color);
+                let is_light_card = skin.text_color.is_some_and(|c| {
+                    let r = (c.argb() >> 16) & 0xFF;
+                    let g = (c.argb() >> 8) & 0xFF;
+                    let b = c.argb() & 0xFF;
+                    (r + g + b) / 3 < 128
+                });
+                let eff_track = if is_light_card {
+                    Color::from_rgba(90, 65, 48, 52)
+                } else {
+                    *track_color
+                };
                 draw_device_batteries(
                     &g,
                     mx,
@@ -527,9 +540,9 @@ pub fn render_skin(
                     *cols,
                     *max_devices,
                     *ring_width * s,
-                    *track_color,
-                    *text_color,
-                    *sub_color,
+                    eff_track,
+                    eff_text,
+                    eff_sub,
                     cache,
                 );
             }
@@ -721,6 +734,14 @@ pub fn render_skin(
                 history_size,
                 auto_scale,
             } => {
+                let eff_line = skin
+                    .accent_color
+                    .map(|c| c.with_alpha(line_color.alpha()))
+                    .unwrap_or(*line_color);
+                let eff_fill = skin
+                    .accent_color
+                    .map(|c| c.with_alpha(fill_color.alpha()))
+                    .unwrap_or(*fill_color);
                 draw_graph(
                     &g,
                     mx,
@@ -729,8 +750,8 @@ pub fn render_skin(
                     mh,
                     s,
                     samples.get(measure_name),
-                    *line_color,
-                    *fill_color,
+                    eff_line,
+                    eff_fill,
                     *back_color,
                     *line_width * s,
                     *history_size,
@@ -749,7 +770,27 @@ pub fn render_skin(
             } => {
                 let eff_color = match (dynamic_color, media.cover.as_ref()) {
                     (true, Some(cover)) => Color(cover.accent).with_alpha(font_color.alpha()),
-                    _ => *font_color,
+                    _ => {
+                        let r = (font_color.argb() >> 16) & 0xFF;
+                        let g = (font_color.argb() >> 8) & 0xFF;
+                        let b = font_color.argb() & 0xFF;
+                        let max_c = r.max(g).max(b);
+                        let min_c = r.min(g).min(b);
+                        let lum = (r + g + b) / 3;
+                        if max_c - min_c >= 55 {
+                            skin.accent_color
+                                .map(|c| c.with_alpha(font_color.alpha()))
+                                .unwrap_or(*font_color)
+                        } else if lum >= 180 {
+                            skin.text_color
+                                .map(|c| c.with_alpha(font_color.alpha()))
+                                .unwrap_or(*font_color)
+                        } else {
+                            skin.subtext_color
+                                .map(|c| c.with_alpha(font_color.alpha()))
+                                .unwrap_or(*font_color)
+                        }
+                    }
                 };
                 if eff_color.alpha() == 0 {
                     continue;

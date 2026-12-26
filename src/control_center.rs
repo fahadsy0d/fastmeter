@@ -464,9 +464,31 @@ fn render_looks_tab(
         CcAction::AutoAlignWidgets,
     );
 
-    let clip_top = y + 54.0;
+    // Compact 1-Click Bundled Font strip (always visible above Look cards)
+    let font_y = y + 52.0;
+    let btn_gap = 6.0;
+    let btn_w = (w - btn_gap * ((FONT_CHOICES.len() as f32) - 1.0)) / (FONT_CHOICES.len() as f32);
+    for (i, &(full_name, short_label)) in FONT_CHOICES.iter().enumerate() {
+        let bx = x + (i as f32) * (btn_w + btn_gap);
+        let active = vm.active_font.eq_ignore_ascii_case(full_name);
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            bx,
+            font_y,
+            btn_w,
+            26.0,
+            short_label,
+            active,
+            vm.hovered_idx,
+            CcAction::ApplyFont(full_name.to_string()),
+        );
+    }
+
+    let clip_top = y + 86.0;
     let clip_bottom = CC_HEIGHT as f32 - 12.0;
-    let mut cur_y = y + 58.0 - vm.scroll_y;
+    let mut cur_y = y + 90.0 - vm.scroll_y;
 
     cc.clip_y = Some((clip_top, clip_bottom));
     unsafe {
@@ -481,12 +503,12 @@ fn render_looks_tab(
     }
 
     let col_w = (w - 12.0) * 0.5;
-    let card_h = 74.0f32;
+    let card_h = 68.0f32;
     for (idx, look) in DESKTOP_LOOKS.iter().enumerate() {
         let col = idx % 2;
         let row = idx / 2;
         let cx = x + (col as f32) * (col_w + 12.0);
-        let cy = cur_y + (row as f32) * (card_h + 10.0);
+        let cy = cur_y + (row as f32) * (card_h + 8.0);
         if cy + card_h <= clip_top || cy >= clip_bottom {
             continue;
         }
@@ -520,9 +542,9 @@ fn render_looks_tab(
 
         // Mini desktop preview swatch (gradient backdrop + frosted widget pill)
         let sx = cx + 10.0;
-        let sy = cy + 11.0;
-        let sw = 54.0;
-        let sh = 52.0;
+        let sy = cy + 9.0;
+        let sw = 52.0;
+        let sh = 50.0;
         draw_rounded_box(
             g,
             sx * s,
@@ -536,10 +558,10 @@ fn render_looks_tab(
         );
         draw_rounded_box(
             g,
-            (sx + 20.0) * s,
-            (sy + 20.0) * s,
-            (sw - 22.0) * s,
-            (sh - 22.0) * s,
+            (sx + 18.0) * s,
+            (sy + 18.0) * s,
+            (sw - 20.0) * s,
+            (sh - 20.0) * s,
             7.0 * s,
             look.preview_b.with_alpha(205),
             Color::TRANSPARENT,
@@ -549,8 +571,8 @@ fn render_looks_tab(
         let card_bd = Color::parse(look.border_color).unwrap_or(Color::from_rgba(255, 255, 255, 60));
         draw_rounded_box(
             g,
-            (sx + 8.0) * s,
-            (sy + 12.0) * s,
+            (sx + 7.0) * s,
+            (sy + 11.0) * s,
             38.0 * s,
             26.0 * s,
             5.0 * s,
@@ -563,12 +585,12 @@ fn render_looks_tab(
             g,
             cache,
             look.name,
-            cx + 72.0,
-            cy + 11.0,
-            col_w - 80.0,
-            19.0,
+            cx + 70.0,
+            cy + 9.0,
+            col_w - 78.0,
+            18.0,
             s,
-            10.5,
+            10.2,
             FontWeight::Bold,
             Color::from_rgba(244, 247, 255, 255),
             Align::Near,
@@ -577,12 +599,12 @@ fn render_looks_tab(
             g,
             cache,
             look.tagline,
-            cx + 72.0,
-            cy + 31.0,
-            col_w - 80.0,
-            16.0,
+            cx + 70.0,
+            cy + 28.0,
+            col_w - 78.0,
+            15.0,
             s,
-            8.0,
+            7.8,
             FontWeight::Regular,
             Color::from_rgba(148, 163, 184, 225),
             Align::Near,
@@ -595,12 +617,12 @@ fn render_looks_tab(
             } else {
                 look.font_face
             },
-            cx + 72.0,
-            cy + 49.0,
-            col_w - 80.0,
-            15.0,
+            cx + 70.0,
+            cy + 46.0,
+            col_w - 78.0,
+            14.0,
             s,
-            8.0,
+            7.8,
             FontWeight::Bold,
             if is_active {
                 look.accent
@@ -614,57 +636,7 @@ fn render_looks_tab(
     }
 
     let look_rows = DESKTOP_LOOKS.len().div_ceil(2);
-    cur_y += (look_rows as f32) * (card_h + 10.0) + 6.0;
-
-    // 1-Click Bundled Font Picker section
-    if cur_y + 72.0 > clip_top && cur_y < clip_bottom {
-        draw_rounded_box(
-            g,
-            x * s,
-            cur_y * s,
-            w * s,
-            72.0 * s,
-            11.0 * s,
-            Color::from_rgba(255, 255, 255, 9),
-            Color::from_rgba(255, 255, 255, 18),
-            1.0 * s,
-        );
-        draw_text(
-            g,
-            cache,
-            "Widget Font (Bundled OFL — Applies Instantly Across All Widgets)",
-            x + 12.0,
-            cur_y + 9.0,
-            w - 24.0,
-            16.0,
-            s,
-            8.8,
-            FontWeight::Bold,
-            Color::from_rgba(226, 232, 240, 240),
-            Align::Near,
-        );
-        let btn_gap = 6.0;
-        let btn_w = (w - 24.0 - btn_gap * ((FONT_CHOICES.len() as f32) - 1.0))
-            / (FONT_CHOICES.len() as f32);
-        for (i, &(full_name, short_label)) in FONT_CHOICES.iter().enumerate() {
-            let bx = x + 12.0 + (i as f32) * (btn_w + btn_gap);
-            let active = vm.active_font.eq_ignore_ascii_case(full_name);
-            draw_pill_button(
-                g,
-                cache,
-                cc,
-                bx,
-                cur_y + 32.0,
-                btn_w,
-                28.0,
-                short_label,
-                active,
-                vm.hovered_idx,
-                CcAction::ApplyFont(full_name.to_string()),
-            );
-        }
-    }
-    cur_y += 80.0;
+    cur_y += (look_rows as f32) * (card_h + 8.0) + 4.0;
 
     cc.clip_y = None;
     unsafe { GdipResetClip(g.0) };

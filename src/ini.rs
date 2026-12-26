@@ -215,6 +215,15 @@ fn apply_widget_section(cfg: &mut SkinConfig, kv: &HashMap<String, String>) {
             cfg.font_face = Some(trimmed.to_string());
         }
     }
+    if let Some(c) = get_str(kv, "textcolor").and_then(Color::parse) {
+        cfg.text_color = Some(c);
+    }
+    if let Some(c) = get_str(kv, "subtextcolor").and_then(Color::parse) {
+        cfg.subtext_color = Some(c);
+    }
+    if let Some(c) = get_str(kv, "accentcolor").and_then(Color::parse) {
+        cfg.accent_color = Some(c);
+    }
     if let Some(p) = get_str(kv, "position") {
         cfg.position = PositionMode::parse(p);
     }

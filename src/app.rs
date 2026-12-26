@@ -15,7 +15,7 @@ use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
-use crate::styles::{pick_wallpaper_file, ThumbCache, DESKTOP_LOOKS};
+use crate::styles::{pick_wallpaper_file, LookLayout, ThumbCache, DESKTOP_LOOKS};
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
 use crate::win32::*;
@@ -1045,7 +1045,6 @@ impl AppState {
     }
 
     pub fn show_tray_menu(&mut self) {
-        self.refresh_startup_cache();
         let mut pt = POINT::default();
         unsafe { GetCursorPos(&mut pt) };
         let menu = unsafe { CreatePopupMenu() };
@@ -1073,128 +1072,35 @@ impl AppState {
             menu,
             MF_STRING | if self.peeking { MF_CHECKED } else { 0 },
             CMD_PEEK,
-            "Peek Widgets Over Windows (Ctrl+Alt+W)",
+            "Peek Widgets (Ctrl+Alt+W)",
         );
         append_menu_item(
             menu,
             MF_STRING | if !self.panel_visible { MF_CHECKED } else { 0 },
             CMD_TOGGLE_HIDE,
-            "Hide All Widgets (Ctrl+Alt+H)",
+            "Hide Widgets (Ctrl+Alt+H)",
         );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_RELOAD, "Reload All Skins");
+        if let Some(ref wp) = self.wallpaper {
+            append_menu_item(
+                menu,
+                MF_STRING | if wp.user_paused { MF_CHECKED } else { 0 },
+                CMD_WP_PAUSE,
+                if wp.user_paused {
+                    "Resume Wallpaper (Ctrl+Alt+P)"
+                } else {
+                    "Pause Wallpaper (Ctrl+Alt+P)"
+                },
+            );
+        }
+        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
         append_menu_item(
             menu,
             MF_STRING | if self.global_locked { MF_CHECKED } else { 0 },
             CMD_LOCK_ALL,
-            "Lock All Widgets",
+            "Lock Positions",
         );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.grid_snap_px > 0 { MF_CHECKED } else { 0 },
-            CMD_GRID_TOGGLE,
-            &format!(
-                "Snap to Grid ({})",
-                match self.grid_snap_px {
-                    0 => "Off",
-                    20 => "20px",
-                    _ => "12px",
-                }
-            ),
-        );
-        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
-        append_menu_item(menu, MF_STRING, CMD_OPEN_SKINS, "Open Skins Folder");
-
-        // Live Wallpaper Submenu
-        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
-        let wp_menu = unsafe { CreatePopupMenu() };
-        if wp_menu != 0 {
-            if let Some(ref wp) = self.wallpaper {
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.enabled { MF_CHECKED } else { 0 },
-                    CMD_WP_TOGGLE,
-                    "Enable Live Wallpaper",
-                );
-                let pause_label = match wp.current_pause_reason() {
-                    crate::desktop_host::PauseReason::FullscreenApp => {
-                        "Pause Wallpaper (Auto-Paused: Fullscreen)"
-                    }
-                    crate::desktop_host::PauseReason::OnBattery => {
-                        "Pause Wallpaper (Auto-Paused: Battery)"
-                    }
-                    _ => "Pause Wallpaper (Ctrl+Alt+P)",
-                };
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.user_paused { MF_CHECKED } else { 0 },
-                    CMD_WP_PAUSE,
-                    pause_label,
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.pause_on_fullscreen { MF_CHECKED } else { 0 },
-                    CMD_WP_FULLSCREEN,
-                    "Auto-Pause on Fullscreen / Maximized",
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.throttle_on_battery { MF_CHECKED } else { 0 },
-                    CMD_WP_BATTERY_THROTTLE,
-                    "Throttle FPS on Battery (24 FPS)",
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.pause_on_battery { MF_CHECKED } else { 0 },
-                    CMD_WP_BATTERY_PAUSE,
-                    "Auto-Pause on Battery",
-                );
-                append_menu_item(wp_menu, MF_STRING, CMD_WP_OPEN_DIR, "Open Wallpapers Folder");
-                if !self.wallpaper_files.is_empty() {
-                    unsafe { AppendMenuW(wp_menu, MF_SEPARATOR, 0, ptr::null()) };
-                    for (idx, fname) in self.wallpaper_files.iter().enumerate() {
-                        let active = wp.config.enabled
-                            && wp.config.active.eq_ignore_ascii_case(fname);
-                        append_menu_item(
-                            wp_menu,
-                            MF_STRING | if active { MF_CHECKED } else { 0 },
-                            CMD_WP_ITEM_BASE + idx,
-                            fname,
-                        );
-                    }
-                }
-            }
-            let title = to_wide("Live Wallpaper");
-            unsafe { AppendMenuW(menu, MF_POPUP, wp_menu as usize, title.as_ptr()) };
-        }
-
-        append_menu_item(
-            menu,
-            MF_STRING | if self.cached_reg_autostart { MF_CHECKED } else { 0 },
-            CMD_AUTOSTART,
-            "Start with Windows (Registry)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.cached_logon_task { MF_CHECKED } else { 0 },
-            CMD_LOGON_TASK,
-            "Instant Boot at Logon (Task Scheduler)",
-        );
-
-        if !self.all_skins.is_empty() {
-            unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-            for (idx, skin) in self.all_skins.iter().enumerate() {
-                let flags = MF_STRING | if skin.enabled { MF_CHECKED } else { 0 };
-                append_menu_item(menu, flags, CMD_SKIN_BASE + idx, &skin.name);
-            }
-        }
-
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        let stats = format!(
-            "Boot: {:.1} ms | Exit FastMeter",
-            self.boot_ms
-        );
-        append_menu_item(menu, MF_STRING, CMD_EXIT, &stats);
+        append_menu_item(menu, MF_STRING, CMD_EXIT, "Exit FastMeter");
 
         unsafe { SetForegroundWindow(self.tray_hwnd) };
         let cmd = unsafe {
@@ -1217,9 +1123,11 @@ impl AppState {
     }
 
     pub fn show_widget_menu(&mut self, widget_idx: usize) {
-        let Some((skin_name, click_through, scale, hwnd)) = self.widgets.get(widget_idx).map(|w| {
-            (w.skin.name.clone(), w.skin.click_through, w.skin.scale, w.hwnd)
-        }) else {
+        let Some((skin_name, hwnd)) = self
+            .widgets
+            .get(widget_idx)
+            .map(|w| (w.skin.name.clone(), w.hwnd))
+        else {
             return;
         };
         let mut pt = POINT::default();
@@ -1229,15 +1137,6 @@ impl AppState {
             return;
         }
 
-        if let UpdateStatus::Available(m) = self.updater.snapshot() {
-            append_menu_item(
-                menu,
-                MF_STRING | MF_CHECKED,
-                CMD_INSTALL_UPDATE,
-                &format!("Install Update (v{})", m.version),
-            );
-            unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        }
         append_menu_item(
             menu,
             MF_STRING,
@@ -1245,80 +1144,20 @@ impl AppState {
             "Open Control Center (Ctrl+Alt+O)",
         );
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(
-            menu,
-            MF_STRING | if self.peeking { MF_CHECKED } else { 0 },
-            CMD_PEEK,
-            "Peek Widgets Over Windows (Ctrl+Alt+W)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if !self.panel_visible { MF_CHECKED } else { 0 },
-            CMD_TOGGLE_HIDE,
-            "Hide All Widgets (Ctrl+Alt+H)",
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_RELOAD, "Reload All Skins");
+        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
         append_menu_item(
             menu,
             MF_STRING | if self.global_locked { MF_CHECKED } else { 0 },
             CMD_LOCK_ALL,
-            "Lock All Widgets",
+            "Lock Positions",
         );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.grid_snap_px > 0 { MF_CHECKED } else { 0 },
-            CMD_GRID_TOGGLE,
-            &format!(
-                "Snap to Grid ({})",
-                match self.grid_snap_px {
-                    0 => "Off",
-                    20 => "20px",
-                    _ => "12px",
-                }
-            ),
-        );
-        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
-        append_menu_item(
-            menu,
-            MF_STRING | if click_through { MF_CHECKED } else { 0 },
-            CMD_WIDGET_CLICKTHROUGH,
-            &format!("Click-Through ({skin_name})"),
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 0.85).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_85,
-            "Size: Compact (85%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.0).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_100,
-            "Size: Default (100%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.15).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_115,
-            "Size: Large (115%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.30).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_130,
-            "Size: XL (130%)",
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
         append_menu_item(
             menu,
             MF_STRING,
             CMD_WIDGET_HIDE,
-            &format!("Disable {skin_name}"),
+            &format!("Hide {skin_name}"),
         );
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_OPEN_SKINS, "Open Skins Folder");
         append_menu_item(menu, MF_STRING, CMD_EXIT, "Exit FastMeter");
 
         unsafe { SetForegroundWindow(hwnd) };
@@ -1676,16 +1515,177 @@ impl AppState {
             CcAction::ApplyLook(idx) => {
                 if let Some(look) = DESKTOP_LOOKS.get(idx) {
                     self.active_look = Some(look.id.to_string());
-                    let paths: Vec<PathBuf> =
-                        self.all_skins.iter().map(|s| s.path.clone()).collect();
-                    for path in paths {
+                    let work = query_work_area_for_hwnd(self.tray_hwnd);
+                    let margin = 28i32;
+                    let gap = 14i32;
+                    let dpi = if self.tray_hwnd != 0 {
+                        let d = unsafe { GetDpiForWindow(self.tray_hwnd) };
+                        if d > 0 { (d as f32) / 96.0 } else { 1.0 }
+                    } else {
+                        1.0
+                    };
+                    let skins_snap: Vec<(String, PathBuf, i32, i32)> = self
+                        .all_skins
+                        .iter()
+                        .map(|s| (s.name.clone(), s.path.clone(), s.width, s.height))
+                        .collect();
+
+                    // Compute per-widget visibility, scale, position, and borderless style by LookLayout.
+                    let mut right_y = work.top + margin;
+                    let mut left_y = work.top + margin;
+                    let order = ["clock", "devices", "media", "system"];
+                    let mut ordered: Vec<(String, PathBuf, i32, i32)> = Vec::new();
+                    for key in order {
+                        if let Some(item) = skins_snap
+                            .iter()
+                            .find(|(n, ..)| n.to_ascii_lowercase().contains(key))
+                        {
+                            ordered.push(item.clone());
+                        }
+                    }
+                    for item in &skins_snap {
+                        if !ordered.iter().any(|(_, p, ..)| p == &item.1) {
+                            ordered.push(item.clone());
+                        }
+                    }
+
+                    for (name, path, lw, lh) in ordered {
+                        let lower = name.to_ascii_lowercase();
+                        let is_clock = lower.contains("clock");
+                        let is_media = lower.contains("media");
+                        let is_devices = lower.contains("device");
+                        let is_system = lower.contains("system");
+
+                        let (enabled, scale, x, y, borderless) = match look.layout {
+                            LookLayout::ZenCenter => {
+                                if is_clock {
+                                    let sc = 1.25f32;
+                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                    (
+                                        true,
+                                        sc,
+                                        work.left + (work.right - work.left - pw) / 2,
+                                        work.top + 48,
+                                        true,
+                                    )
+                                } else if is_media {
+                                    let sc = 0.85f32;
+                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                    (
+                                        true,
+                                        sc,
+                                        work.right - pw - margin,
+                                        work.bottom - ph - margin,
+                                        false,
+                                    )
+                                } else {
+                                    (false, 1.0, work.left + margin, work.top + margin, false)
+                                }
+                            }
+                            LookLayout::RightRail => {
+                                let sc = 1.0f32;
+                                let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                let x = work.right - pw - margin;
+                                let y = right_y;
+                                right_y += ph + gap;
+                                (true, sc, x, y, false)
+                            }
+                            LookLayout::LeftRail => {
+                                let sc = 1.0f32;
+                                let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                let x = work.left + margin;
+                                let y = left_y;
+                                left_y += ph + gap;
+                                (true, sc, x, y, false)
+                            }
+                            LookLayout::NoirSplit => {
+                                if is_clock {
+                                    (true, 1.15f32, work.left + margin, work.top + margin, true)
+                                } else {
+                                    let sc = 0.95f32;
+                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                    let x = work.right - pw - margin;
+                                    let y = right_y;
+                                    right_y += ph + gap;
+                                    (true, sc, x, y, false)
+                                }
+                            }
+                            LookLayout::CozyCorners => {
+                                if is_clock {
+                                    (true, 1.0f32, work.left + margin, work.top + margin, false)
+                                } else if is_media {
+                                    let pw = ((lw as f32) * dpi).round() as i32;
+                                    (true, 1.0f32, work.right - pw - margin, work.top + margin, false)
+                                } else if is_devices {
+                                    let pw = ((lw as f32) * dpi).round() as i32;
+                                    let ph = ((lh as f32) * dpi).round() as i32;
+                                    (
+                                        true,
+                                        1.0f32,
+                                        work.right - pw - margin,
+                                        work.bottom - ph - margin,
+                                        false,
+                                    )
+                                } else {
+                                    (
+                                        !is_system,
+                                        1.0f32,
+                                        work.left + margin,
+                                        work.bottom - 200,
+                                        false,
+                                    )
+                                }
+                            }
+                            LookLayout::SpaceCorner => {
+                                if is_clock {
+                                    let sc = 1.15f32;
+                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                    let x = work.right - pw - margin;
+                                    let y = right_y;
+                                    right_y += ph + gap;
+                                    (true, sc, x, y, true)
+                                } else if is_media {
+                                    let sc = 0.9f32;
+                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
+                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
+                                    let x = work.right - pw - margin;
+                                    let y = right_y;
+                                    right_y += ph + gap;
+                                    (true, sc, x, y, false)
+                                } else {
+                                    (false, 1.0, work.left + margin, work.top + margin, false)
+                                }
+                            }
+                        };
+
+                        let bg = if borderless && look.borderless_clock {
+                            "0,0,0,0"
+                        } else {
+                            look.bg_color
+                        };
+                        let bd = if borderless && look.borderless_clock {
+                            "0,0,0,0"
+                        } else {
+                            look.border_color
+                        };
                         let _ = update_widget_keys_in_ini(
                             &path,
                             &[
-                                ("BackgroundColor", look.bg_color.to_string()),
-                                ("BorderColor", look.border_color.to_string()),
+                                ("Enabled", if enabled { "1" } else { "0" }.to_string()),
+                                ("X", x.to_string()),
+                                ("Y", y.to_string()),
+                                ("Scale", format!("{scale:.2}")),
+                                ("BackgroundColor", bg.to_string()),
+                                ("BorderColor", bd.to_string()),
                                 ("CornerRadius", look.corner_radius.to_string()),
                                 ("FontFace", look.font_face.to_string()),
+                                ("TextColor", look.text_color.to_string()),
+                                ("SubTextColor", look.subtext_color.to_string()),
+                                ("AccentColor", look.accent_color.to_string()),
                             ],
                         );
                     }
