@@ -47,6 +47,11 @@ pub fn ensure_default_wallpapers(dir: &Path) -> std::io::Result<()> {
         ("Nebula.hlsl", SHADER_NEBULA),
         ("Starfield.hlsl", SHADER_STARFIELD),
         ("CyberGrid.hlsl", SHADER_CYBERGRID),
+        ("ZenSand.hlsl", SHADER_ZEN_SAND),
+        ("SilkMesh.hlsl", SHADER_SILK_MESH),
+        ("NoirGeo.hlsl", SHADER_NOIR_GEO),
+        ("CozyRain.hlsl", SHADER_COZY_RAIN),
+        ("StudioSlate.hlsl", SHADER_STUDIO_SLATE),
     ];
     for (name, src) in builtins {
         let p = dir.join(name);
@@ -2233,6 +2238,11 @@ pub const SHADER_AURORA: &str = include_str!("../assets/wallpapers/Aurora.hlsl")
 pub const SHADER_NEBULA: &str = include_str!("../assets/wallpapers/Nebula.hlsl");
 pub const SHADER_STARFIELD: &str = include_str!("../assets/wallpapers/Starfield.hlsl");
 pub const SHADER_CYBERGRID: &str = include_str!("../assets/wallpapers/CyberGrid.hlsl");
+pub const SHADER_ZEN_SAND: &str = include_str!("../assets/wallpapers/ZenSand.hlsl");
+pub const SHADER_SILK_MESH: &str = include_str!("../assets/wallpapers/SilkMesh.hlsl");
+pub const SHADER_NOIR_GEO: &str = include_str!("../assets/wallpapers/NoirGeo.hlsl");
+pub const SHADER_COZY_RAIN: &str = include_str!("../assets/wallpapers/CozyRain.hlsl");
+pub const SHADER_STUDIO_SLATE: &str = include_str!("../assets/wallpapers/StudioSlate.hlsl");
 
 #[cfg(test)]
 mod tests {
@@ -2303,6 +2313,11 @@ mod tests {
             ("Nebula", SHADER_NEBULA),
             ("Starfield", SHADER_STARFIELD),
             ("CyberGrid", SHADER_CYBERGRID),
+            ("ZenSand", SHADER_ZEN_SAND),
+            ("SilkMesh", SHADER_SILK_MESH),
+            ("NoirGeo", SHADER_NOIR_GEO),
+            ("CozyRain", SHADER_COZY_RAIN),
+            ("StudioSlate", SHADER_STUDIO_SLATE),
         ] {
             let res = compile_hlsl(src, "ps_5_0");
             assert!(res.is_ok(), "{name} failed to compile: {:?}", res.err());

@@ -72,43 +72,43 @@ pub const DESKTOP_LOOKS: &[DesktopLook] = &[
     DesktopLook {
         id: "zen-minimal",
         name: "Zen Minimal",
-        tagline: "Floating center clock + clean open desktop",
+        tagline: "Floating center clock + warm stone daylight",
         font_face: "Outfit",
-        bg_color: "18,22,34,148",
-        border_color: "255,255,255,58",
+        bg_color: "255,252,246,192",
+        border_color: "145,136,124,72",
         corner_radius: "18",
-        text_color: "248,250,252,255",
-        subtext_color: "203,213,225,220",
-        accent_color: "226,232,240,255",
+        text_color: "38,36,34,255",
+        subtext_color: "105,100,92,235",
+        accent_color: "72,68,62,255",
         borderless_clock: true,
         layout: LookLayout::ZenCenter,
-        wallpaper: "Starfield.hlsl",
-        preview_a: Color::from_rgba(226, 221, 212, 255),
-        preview_b: Color::from_rgba(186, 179, 168, 255),
-        accent: Color::from_rgba(226, 232, 240, 255),
+        wallpaper: "ZenSand.hlsl",
+        preview_a: Color::from_rgba(240, 236, 228, 255),
+        preview_b: Color::from_rgba(205, 198, 186, 255),
+        accent: Color::from_rgba(226, 220, 210, 255),
     },
     DesktopLook {
         id: "frosted-glass",
         name: "Frosted Glass",
-        tagline: "Right-edge frosted glass cards + aurora",
+        tagline: "Right-edge frosted glass + pastel silk wave",
         font_face: "Plus Jakarta Sans",
-        bg_color: "255,255,255,34",
-        border_color: "255,255,255,112",
+        bg_color: "255,255,255,40",
+        border_color: "255,255,255,122",
         corner_radius: "20",
         text_color: "255,255,255,255",
-        subtext_color: "226,232,240,225",
+        subtext_color: "238,242,255,230",
         accent_color: "125,211,252,255",
         borderless_clock: false,
         layout: LookLayout::RightRail,
-        wallpaper: "Aurora.hlsl",
+        wallpaper: "SilkMesh.hlsl",
         preview_a: Color::from_rgba(99, 102, 241, 255),
-        preview_b: Color::from_rgba(236, 72, 153, 255),
+        preview_b: Color::from_rgba(244, 114, 182, 255),
         accent: Color::from_rgba(125, 211, 252, 255),
     },
     DesktopLook {
         id: "stealth-noir",
         name: "Stealth Noir",
-        tagline: "Floating clock left + matte black right rail",
+        tagline: "Floating clock left + brutalist noir right rail",
         font_face: "JetBrains Mono",
         bg_color: "10,11,14,234",
         border_color: "255,255,255,54",
@@ -118,27 +118,27 @@ pub const DESKTOP_LOOKS: &[DesktopLook] = &[
         accent_color: "226,232,240,255",
         borderless_clock: true,
         layout: LookLayout::NoirSplit,
-        wallpaper: "Nebula.hlsl",
+        wallpaper: "NoirGeo.hlsl",
         preview_a: Color::from_rgba(18, 19, 24, 255),
-        preview_b: Color::from_rgba(55, 65, 81, 255),
+        preview_b: Color::from_rgba(62, 68, 78, 255),
         accent: Color::from_rgba(248, 250, 252, 255),
     },
     DesktopLook {
         id: "cozy-lofi",
         name: "Cozy Lo-Fi",
-        tagline: "Warm cream parchment cards + espresso ink",
+        tagline: "Warm cream cards + rainy amber twilight",
         font_face: "Figtree",
-        bg_color: "252,243,225,238",
-        border_color: "180,130,85,115",
+        bg_color: "252,243,225,240",
+        border_color: "180,130,85,118",
         corner_radius: "18",
         text_color: "54,38,28,255",
         subtext_color: "120,86,62,235",
         accent_color: "194,95,46,255",
         borderless_clock: false,
         layout: LookLayout::CozyCorners,
-        wallpaper: "Aurora.hlsl",
+        wallpaper: "CozyRain.hlsl",
         preview_a: Color::from_rgba(217, 119, 6, 255),
-        preview_b: Color::from_rgba(120, 53, 15, 255),
+        preview_b: Color::from_rgba(92, 42, 34, 255),
         accent: Color::from_rgba(251, 191, 36, 255),
     },
     DesktopLook {
@@ -180,7 +180,7 @@ pub const DESKTOP_LOOKS: &[DesktopLook] = &[
     DesktopLook {
         id: "clean-workspace",
         name: "Clean Workspace",
-        tagline: "Left-edge productivity rail + matte slate",
+        tagline: "Left-edge productivity rail + studio slate",
         font_face: "Plus Jakarta Sans",
         bg_color: "28,34,44,224",
         border_color: "255,255,255,46",
@@ -190,7 +190,7 @@ pub const DESKTOP_LOOKS: &[DesktopLook] = &[
         accent_color: "52,211,153,255",
         borderless_clock: false,
         layout: LookLayout::LeftRail,
-        wallpaper: "Nebula.hlsl",
+        wallpaper: "StudioSlate.hlsl",
         preview_a: Color::from_rgba(30, 41, 59, 255),
         preview_b: Color::from_rgba(51, 65, 85, 255),
         accent: Color::from_rgba(52, 211, 153, 255),
@@ -424,7 +424,38 @@ pub fn render_shader_thumb(name: &str, w: u32, h: u32) -> ThumbImage {
         let ny = y as f32 / hf;
         for x in 0..w {
             let nx = x as f32 / wf;
-            let (r, g, b) = if lower.contains("aurora") {
+            let (r, g, b) = if lower.contains("zensand") {
+                let sweep = (nx * 1.6 - ny * 0.8).sin() * 0.5 + 0.5;
+                (
+                    220.0 + 26.0 * (1.0 - ny) + 8.0 * sweep,
+                    214.0 + 28.0 * (1.0 - ny) + 7.0 * sweep,
+                    203.0 + 30.0 * (1.0 - ny) + 5.0 * sweep,
+                )
+            } else if lower.contains("silkmesh") {
+                let wave = (nx * 3.8).sin() * 0.2 + 0.5;
+                let d = (ny - wave).abs();
+                let cyan = (1.0 - d * 3.2).clamp(0.0, 1.0);
+                let peach = (1.0 - (ny - 0.72).abs() * 2.6).clamp(0.0, 1.0);
+                (
+                    72.0 + 175.0 * peach + 55.0 * (1.0 - nx),
+                    78.0 + 125.0 * cyan + 88.0 * peach,
+                    168.0 + 82.0 * cyan + 30.0 * (1.0 - ny),
+                )
+            } else if lower.contains("noirgeo") {
+                let step = if ((nx * 3.2 + ny * 2.5).sin()) > 0.0 { 1.0 } else { 0.0 };
+                let v = 14.0 + step * 36.0 * (1.0 - ny * 0.5);
+                (v, v, v + 3.0)
+            } else if lower.contains("cozyrain") {
+                let glow = (1.0 - ((nx - 0.55).powi(2) + (ny - 0.52).powi(2)).sqrt() * 1.9).clamp(0.0, 1.0);
+                (
+                    46.0 + 185.0 * glow,
+                    28.0 + 112.0 * glow,
+                    36.0 + 48.0 * glow,
+                )
+            } else if lower.contains("studioslate") {
+                let d = (nx * 0.65 + (1.0 - ny) * 0.35).clamp(0.0, 1.0);
+                (20.0 + 24.0 * d, 27.0 + 28.0 * d, 37.0 + 34.0 * d)
+            } else if lower.contains("aurora") {
                 let wave = ((nx * 4.5 + ny * 1.4).sin() * 0.5 + 0.5).powf(2.0);
                 let ribbon = (1.0 - ((ny - 0.42 - (nx * 3.1).sin() * 0.14).abs() * 3.2)).clamp(0.0, 1.0);
                 (

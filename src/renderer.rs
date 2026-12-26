@@ -496,6 +496,21 @@ pub fn render_skin(
                 stroke_width,
                 corner_radius,
             } => {
+                // Hide faint internal dividers on borderless floating cards; darken them on light cards.
+                if skin.background_color.alpha() == 0 && mh <= 2.5 * s {
+                    continue;
+                }
+                let is_light_card = skin.text_color.is_some_and(|c| {
+                    let r = (c.argb() >> 16) & 0xFF;
+                    let g = (c.argb() >> 8) & 0xFF;
+                    let b = c.argb() & 0xFF;
+                    (r + g + b) / 3 < 128
+                });
+                let eff_fill = if is_light_card && mh <= 2.5 * s {
+                    Color::from_rgba(64, 48, 36, 42)
+                } else {
+                    *fill_color
+                };
                 draw_rounded_box(
                     &g,
                     mx,
@@ -503,7 +518,7 @@ pub fn render_skin(
                     mw,
                     mh,
                     *corner_radius * s,
-                    *fill_color,
+                    eff_fill,
                     *stroke_color,
                     *stroke_width * s,
                 );
@@ -574,11 +589,29 @@ pub fn render_skin(
                             )
                         }
                     }
-                    _ => (
-                        if is_hovered { *hover_color } else { *fill_color },
-                        Color::TRANSPARENT,
-                        *icon_color,
-                    ),
+                    _ => {
+                        let is_light_card = skin.text_color.is_some_and(|c| {
+                            let r = (c.argb() >> 16) & 0xFF;
+                            let g = (c.argb() >> 8) & 0xFF;
+                            let b = c.argb() & 0xFF;
+                            (r + g + b) / 3 < 128
+                        });
+                        if is_light_card {
+                            let ink = skin.text_color.unwrap_or(*icon_color);
+                            let fill = if is_hovered {
+                                ink.with_alpha(44)
+                            } else {
+                                ink.with_alpha(22)
+                            };
+                            (fill, ink.with_alpha(55), ink)
+                        } else {
+                            (
+                                if is_hovered { *hover_color } else { *fill_color },
+                                Color::TRANSPARENT,
+                                *icon_color,
+                            )
+                        }
+                    }
                 };
                 draw_rounded_box(
                     &g,
