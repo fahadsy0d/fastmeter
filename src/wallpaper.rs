@@ -2085,13 +2085,16 @@ fn wallpaper_thread_main(
                 wait_timer.sleep_pumping(Duration::from_millis(16));
             }
         } else if is_shader {
-            let sync_interval: UINT = if on_battery && cfg.throttle_on_battery {
-                (refresh_hz / 28).clamp(2, 4)
-            } else if cfg.target_fps == 0 || cfg.target_fps >= refresh_hz {
-                1
+            // Cap Auto shader rate (~36 FPS on AC, ~24 FPS on battery) so high-refresh
+            // 144/165Hz laptop screens don't burn 40-65% iGPU 3D on slow ambient shaders.
+            let target_shader_fps: u32 = if on_battery && cfg.throttle_on_battery {
+                24
+            } else if cfg.target_fps == 0 {
+                36
             } else {
-                (refresh_hz / cfg.target_fps).clamp(1, 4)
+                cfg.target_fps.min(refresh_hz)
             };
+            let sync_interval: UINT = (refresh_hz / target_shader_fps.max(1)).clamp(1, 4);
 
             let params = ShaderParams {
                 res_x: host.width as f32,
@@ -2107,8 +2110,13 @@ fn wallpaper_thread_main(
                 _pad0: 0.0,
                 _pad1: 0.0,
             };
-            // Pure DXGI VSync pacing — zero sleep() jitter!
+            let frame_start = Instant::now();
             renderer.render_frame(&params, None, sync_interval);
+            let min_gap = Duration::from_nanos(1_000_000_000 / u64::from(target_shader_fps.max(1)));
+            let spent = frame_start.elapsed();
+            if min_gap > spent + Duration::from_millis(1) {
+                wait_timer.sleep_pumping(min_gap - spent);
+            }
         } else {
             wait_timer.sleep_pumping(Duration::from_millis(180));
         }

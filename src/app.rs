@@ -15,7 +15,7 @@ use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
-use crate::styles::{pick_wallpaper_file, LookLayout, ThumbCache, DESKTOP_LOOKS};
+use crate::styles::{build_look_skins, pick_wallpaper_file, ThumbCache, DESKTOP_LOOKS};
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
 use crate::win32::*;
@@ -1516,178 +1516,24 @@ impl AppState {
                 if let Some(look) = DESKTOP_LOOKS.get(idx) {
                     self.active_look = Some(look.id.to_string());
                     let work = query_work_area_for_hwnd(self.tray_hwnd);
-                    let margin = 28i32;
-                    let gap = 14i32;
                     let dpi = if self.tray_hwnd != 0 {
                         let d = unsafe { GetDpiForWindow(self.tray_hwnd) };
                         if d > 0 { (d as f32) / 96.0 } else { 1.0 }
                     } else {
                         1.0
                     };
-                    let skins_snap: Vec<(String, PathBuf, i32, i32)> = self
-                        .all_skins
-                        .iter()
-                        .map(|s| (s.name.clone(), s.path.clone(), s.width, s.height))
-                        .collect();
-
-                    // Compute per-widget visibility, scale, position, and borderless style by LookLayout.
-                    let mut right_y = work.top + margin;
-                    let mut left_y = work.top + margin;
-                    let order = ["clock", "devices", "media", "system"];
-                    let mut ordered: Vec<(String, PathBuf, i32, i32)> = Vec::new();
-                    for key in order {
-                        if let Some(item) = skins_snap
-                            .iter()
-                            .find(|(n, ..)| n.to_ascii_lowercase().contains(key))
-                        {
-                            ordered.push(item.clone());
+                    let templates = build_look_skins(look, work, dpi);
+                    for (skin_name, content) in templates {
+                        let skin_dir = self.skins_dir.join(skin_name);
+                        let _ = std::fs::create_dir_all(&skin_dir);
+                        let ini_path = skin_dir.join(format!("{skin_name}.ini"));
+                        let tmp_path = skin_dir.join(format!("{skin_name}.ini.tmp"));
+                        if std::fs::write(&tmp_path, content.as_bytes()).is_ok() {
+                            if std::fs::rename(&tmp_path, &ini_path).is_err() {
+                                let _ = std::fs::write(&ini_path, content.as_bytes());
+                                let _ = std::fs::remove_file(&tmp_path);
+                            }
                         }
-                    }
-                    for item in &skins_snap {
-                        if !ordered.iter().any(|(_, p, ..)| p == &item.1) {
-                            ordered.push(item.clone());
-                        }
-                    }
-
-                    for (name, path, lw, lh) in ordered {
-                        let lower = name.to_ascii_lowercase();
-                        let is_clock = lower.contains("clock");
-                        let is_media = lower.contains("media");
-                        let is_devices = lower.contains("device");
-                        let is_system = lower.contains("system");
-
-                        let (enabled, scale, x, y, borderless) = match look.layout {
-                            LookLayout::ZenCenter => {
-                                if is_clock {
-                                    let sc = 1.25f32;
-                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                    (
-                                        true,
-                                        sc,
-                                        work.left + (work.right - work.left - pw) / 2,
-                                        work.top + 48,
-                                        true,
-                                    )
-                                } else if is_media {
-                                    let sc = 0.85f32;
-                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                    (
-                                        true,
-                                        sc,
-                                        work.right - pw - margin,
-                                        work.bottom - ph - margin,
-                                        false,
-                                    )
-                                } else {
-                                    (false, 1.0, work.left + margin, work.top + margin, false)
-                                }
-                            }
-                            LookLayout::RightRail => {
-                                let sc = 1.0f32;
-                                let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                let x = work.right - pw - margin;
-                                let y = right_y;
-                                right_y += ph + gap;
-                                (true, sc, x, y, false)
-                            }
-                            LookLayout::LeftRail => {
-                                let sc = 1.0f32;
-                                let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                let x = work.left + margin;
-                                let y = left_y;
-                                left_y += ph + gap;
-                                (true, sc, x, y, false)
-                            }
-                            LookLayout::NoirSplit => {
-                                if is_clock {
-                                    (true, 1.15f32, work.left + margin, work.top + margin, true)
-                                } else {
-                                    let sc = 0.95f32;
-                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                    let x = work.right - pw - margin;
-                                    let y = right_y;
-                                    right_y += ph + gap;
-                                    (true, sc, x, y, false)
-                                }
-                            }
-                            LookLayout::CozyCorners => {
-                                if is_clock {
-                                    (true, 1.0f32, work.left + margin, work.top + margin, false)
-                                } else if is_media {
-                                    let pw = ((lw as f32) * dpi).round() as i32;
-                                    (true, 1.0f32, work.right - pw - margin, work.top + margin, false)
-                                } else if is_devices {
-                                    let pw = ((lw as f32) * dpi).round() as i32;
-                                    let ph = ((lh as f32) * dpi).round() as i32;
-                                    (
-                                        true,
-                                        1.0f32,
-                                        work.right - pw - margin,
-                                        work.bottom - ph - margin,
-                                        false,
-                                    )
-                                } else {
-                                    (
-                                        !is_system,
-                                        1.0f32,
-                                        work.left + margin,
-                                        work.bottom - 200,
-                                        false,
-                                    )
-                                }
-                            }
-                            LookLayout::SpaceCorner => {
-                                if is_clock {
-                                    let sc = 1.15f32;
-                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                    let x = work.right - pw - margin;
-                                    let y = right_y;
-                                    right_y += ph + gap;
-                                    (true, sc, x, y, true)
-                                } else if is_media {
-                                    let sc = 0.9f32;
-                                    let pw = ((lw as f32) * dpi * sc).round() as i32;
-                                    let ph = ((lh as f32) * dpi * sc).round() as i32;
-                                    let x = work.right - pw - margin;
-                                    let y = right_y;
-                                    right_y += ph + gap;
-                                    (true, sc, x, y, false)
-                                } else {
-                                    (false, 1.0, work.left + margin, work.top + margin, false)
-                                }
-                            }
-                        };
-
-                        let bg = if borderless && look.borderless_clock {
-                            "0,0,0,0"
-                        } else {
-                            look.bg_color
-                        };
-                        let bd = if borderless && look.borderless_clock {
-                            "0,0,0,0"
-                        } else {
-                            look.border_color
-                        };
-                        let _ = update_widget_keys_in_ini(
-                            &path,
-                            &[
-                                ("Enabled", if enabled { "1" } else { "0" }.to_string()),
-                                ("X", x.to_string()),
-                                ("Y", y.to_string()),
-                                ("Scale", format!("{scale:.2}")),
-                                ("BackgroundColor", bg.to_string()),
-                                ("BorderColor", bd.to_string()),
-                                ("CornerRadius", look.corner_radius.to_string()),
-                                ("FontFace", look.font_face.to_string()),
-                                ("TextColor", look.text_color.to_string()),
-                                ("SubTextColor", look.subtext_color.to_string()),
-                                ("AccentColor", look.accent_color.to_string()),
-                            ],
-                        );
                     }
                     if let Some(ref mut wp) = self.wallpaper {
                         wp.set_active(look.wallpaper);
