@@ -1713,6 +1713,15 @@ impl LayeredSurface {
         unsafe { ptr::write_bytes(self.bits, 0, byte_len) };
     }
 
+    /// Copy the top-down premultiplied BGRA pixel buffer for offscreen thumbnail previews.
+    pub fn copy_pbgra(&self) -> Vec<u8> {
+        let byte_len = (self.width.max(0) as usize) * (self.height.max(0) as usize) * 4;
+        if self.bits.is_null() || byte_len == 0 {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(self.bits, byte_len).to_vec() }
+    }
+
     /// Commit the surface to the layered window at `(x, y)`.
     pub fn present(&self, hwnd: HWND, x: i32, y: i32) {
         let pt_dst = POINT { x, y };

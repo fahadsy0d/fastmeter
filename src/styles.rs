@@ -127,6 +127,7 @@ impl StyleTag {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub struct WidgetVariant {
     pub id: &'static str,
     pub category: WidgetCategory,
@@ -400,6 +401,223 @@ pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
     },
 ];
 
+/// Adaptive color palette extracted from the active wallpaper thumbnail so widgets automatically
+/// harmonize with any dark or light wallpaper.
+#[derive(Clone, Debug)]
+pub struct WallpaperPalette {
+    pub is_light: bool,
+    pub bg_color: String,
+    pub border_color: String,
+    pub text_color: String,
+    pub subtext_color: String,
+    pub accent_color: String,
+}
+
+/// Extract a crisp, high-contrast widget color palette from a wallpaper thumbnail's BGRA pixels.
+pub fn extract_wallpaper_palette(thumb: &ThumbImage) -> WallpaperPalette {
+    let mut sum_r = 0.0f64;
+    let mut sum_g = 0.0f64;
+    let mut sum_b = 0.0f64;
+    let mut count = 0u64;
+
+    let mut best_score = -1.0f32;
+    let mut best_rgb = (56u8, 189u8, 248u8);
+
+    // Sample every 2nd pixel for speed
+    for chunk in thumb.pbgra.as_chunks::<4>().0.iter().step_by(2) {
+        let b = chunk[0];
+        let g = chunk[1];
+        let r = chunk[2];
+        let a = chunk[3];
+        if a < 128 {
+            continue;
+        }
+        sum_r += r as f64;
+        sum_g += g as f64;
+        sum_b += b as f64;
+        count += 1;
+
+        let max_c = r.max(g).max(b) as f32;
+        let min_c = r.min(g).min(b) as f32;
+        let chroma = (max_c - min_c) / 255.0;
+        let luma = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0;
+        // Prefer vibrant mid-tone colors (avoid pure black/white)
+        let luma_weight = 1.0 - (luma - 0.52).abs() * 1.6;
+        let score = chroma * luma_weight.max(0.05);
+        if score > best_score && chroma > 0.16 {
+            best_score = score;
+            best_rgb = (r, g, b);
+        }
+    }
+
+    let (avg_r, avg_g, avg_b) = if count > 0 {
+        (
+            (sum_r / count as f64) as f32,
+            (sum_g / count as f64) as f32,
+            (sum_b / count as f64) as f32,
+        )
+    } else {
+        (24.0, 30.0, 44.0)
+    };
+    let avg_luma = (0.299 * avg_r + 0.587 * avg_g + 0.114 * avg_b) / 255.0;
+    let is_light = avg_luma > 0.56;
+
+    // Tune accent for strong legibility against the card surface
+    let (ar, ag, ab) = if best_score > 0.08 {
+        if is_light {
+            // Deepen accent on light wallpaper
+            (
+                (best_rgb.0 as f32 * 0.72).clamp(24.0, 210.0) as u8,
+                (best_rgb.1 as f32 * 0.72).clamp(24.0, 210.0) as u8,
+                (best_rgb.2 as f32 * 0.72).clamp(24.0, 210.0) as u8,
+            )
+        } else {
+            // Brighten accent on dark wallpaper
+            (
+                (best_rgb.0 as f32 * 0.75 + 64.0).clamp(90.0, 255.0) as u8,
+                (best_rgb.1 as f32 * 0.75 + 64.0).clamp(90.0, 255.0) as u8,
+                (best_rgb.2 as f32 * 0.75 + 64.0).clamp(90.0, 255.0) as u8,
+            )
+        }
+    } else if is_light {
+        (52, 62, 78)
+    } else {
+        (125, 211, 252)
+    };
+
+    if is_light {
+        let cr = (avg_r * 0.18 + 255.0 * 0.82).clamp(228.0, 255.0) as u8;
+        let cg = (avg_g * 0.18 + 255.0 * 0.82).clamp(228.0, 255.0) as u8;
+        let cb = (avg_b * 0.18 + 255.0 * 0.82).clamp(228.0, 255.0) as u8;
+        WallpaperPalette {
+            is_light: true,
+            bg_color: format!("{cr},{cg},{cb},198"),
+            border_color: format!("{ar},{ag},{ab},78"),
+            text_color: "28,30,36,255".to_string(),
+            subtext_color: "92,98,110,235".to_string(),
+            accent_color: format!("{ar},{ag},{ab},255"),
+        }
+    } else {
+        let cr = (avg_r * 0.28 + 10.0).clamp(10.0, 44.0) as u8;
+        let cg = (avg_g * 0.28 + 12.0).clamp(12.0, 48.0) as u8;
+        let cb = (avg_b * 0.28 + 18.0).clamp(16.0, 60.0) as u8;
+        WallpaperPalette {
+            is_light: false,
+            bg_color: format!("{cr},{cg},{cb},206"),
+            border_color: format!("{ar},{ag},{ab},110"),
+            text_color: "245,248,255,255".to_string(),
+            subtext_color: "168,180,202,225".to_string(),
+            accent_color: format!("{ar},{ag},{ab},255"),
+        }
+    }
+}
+
+/// Apply an adaptive `WallpaperPalette` to any widget `.ini` text while preserving borderless
+/// transparent backgrounds (`0,0,0,0`) and meter layout.
+pub fn apply_palette_to_ini(raw_ini: &str, pal: &WallpaperPalette) -> String {
+    let mut out = String::with_capacity(raw_ini.len() + 64);
+    let mut section = String::new();
+    let mut is_borderless = false;
+    for line in raw_ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].to_ascii_lowercase();
+            out.push_str(line);
+            out.push_str("\r\n");
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            let is_zero_rgba = val == "0,0,0,0";
+            if section == "rainmeter" {
+                match key {
+                    "BackgroundColor" => {
+                        if is_zero_rgba {
+                            is_borderless = true;
+                            out.push_str(line);
+                        } else {
+                            out.push_str(&format!("BackgroundColor={}", pal.bg_color));
+                        }
+                    }
+                    "BorderColor" => {
+                        if is_zero_rgba || is_borderless {
+                            out.push_str(line);
+                        } else {
+                            out.push_str(&format!("BorderColor={}", pal.border_color));
+                        }
+                    }
+                    "TextColor" => out.push_str(&format!("TextColor={}", pal.text_color)),
+                    "SubTextColor" => out.push_str(&format!("SubTextColor={}", pal.subtext_color)),
+                    "AccentColor" => out.push_str(&format!("AccentColor={}", pal.accent_color)),
+                    _ => out.push_str(line),
+                }
+            } else {
+                // Meter-level color harmonization
+                match key {
+                    "FontColor" => {
+                        // Primary meters use text_color; date/artist/labels use subtext; tags/bat use accent
+                        if section.contains("time")
+                            || section.contains("title")
+                            || section.contains("val")
+                        {
+                            out.push_str(&format!("FontColor={}", pal.text_color));
+                        } else if section.contains("tag")
+                            || section.contains("bat")
+                            || section.contains("status")
+                        {
+                            out.push_str(&format!("FontColor={}", pal.accent_color));
+                        } else {
+                            out.push_str(&format!("FontColor={}", pal.subtext_color));
+                        }
+                    }
+                    "BarColor" | "LineColor" | "BassColor" => {
+                        out.push_str(&format!("{key}={}", pal.accent_color));
+                    }
+                    "VoiceColor" | "TextColor" => {
+                        out.push_str(&format!("{key}={}", pal.text_color));
+                    }
+                    "OthersColor" | "LabelColor" | "SubColor" => {
+                        out.push_str(&format!("{key}={}", pal.subtext_color));
+                    }
+                    "IconColor" => {
+                        if section.contains("play") {
+                            let icon = if pal.is_light {
+                                "255,255,255,255"
+                            } else {
+                                "10,14,22,255"
+                            };
+                            out.push_str(&format!("IconColor={icon}"));
+                        } else {
+                            out.push_str(&format!("IconColor={}", pal.text_color));
+                        }
+                    }
+                    "FillColor" if section.contains("play") => {
+                        out.push_str(&format!("FillColor={}", pal.accent_color));
+                    }
+                    "HoverColor" if section.contains("play") => {
+                        out.push_str(&format!("HoverColor={}", pal.accent_color));
+                    }
+                    "TrackColor" => {
+                        let tr = if pal.is_light {
+                            "30,36,48,36"
+                        } else {
+                            "255,255,255,34"
+                        };
+                        out.push_str(&format!("TrackColor={tr}"));
+                    }
+                    _ => out.push_str(line),
+                }
+            }
+            out.push_str("\r\n");
+        } else {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
 /// Build the bespoke `.ini` text for a single `WidgetVariant` at the chosen `size` and `(x, y)`
 /// position, without altering any other widget or the active wallpaper.
 pub fn build_widget_variant_ini(
@@ -407,6 +625,7 @@ pub fn build_widget_variant_ini(
     size: WidgetSize,
     x: i32,
     y: i32,
+    palette: Option<&WallpaperPalette>,
 ) -> Option<(&'static str, String)> {
     let skin_name = variant.category.skin_name()?;
     let look = DESKTOP_LOOKS.iter().find(|l| l.id == variant.look_id)?;
@@ -420,21 +639,142 @@ pub fn build_widget_variant_ini(
     let (_, raw_ini) = skins.into_iter().find(|(n, _)| *n == skin_name)?;
     let scale_str = format!("{:.2}", size.scale());
     let mut out = String::with_capacity(raw_ini.len() + 32);
+    let mut in_rainmeter = false;
     for line in raw_ini.lines() {
-        if line.starts_with("X=") {
-            out.push_str(&format!("X={x}\r\n"));
-        } else if line.starts_with("Y=") {
-            out.push_str(&format!("Y={y}\r\n"));
-        } else if line.starts_with("Scale=") {
-            out.push_str(&format!("Scale={scale_str}\r\n"));
-        } else if line.starts_with("Enabled=") {
-            out.push_str("Enabled=1\r\n");
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_rainmeter = trimmed.eq_ignore_ascii_case("[Rainmeter]");
+            out.push_str(line);
+            out.push_str("\r\n");
+            continue;
+        }
+        if in_rainmeter {
+            if line.starts_with("X=") {
+                out.push_str(&format!("X={x}\r\n"));
+            } else if line.starts_with("Y=") {
+                out.push_str(&format!("Y={y}\r\n"));
+            } else if line.starts_with("Scale=") {
+                out.push_str(&format!("Scale={scale_str}\r\n"));
+            } else if line.starts_with("Enabled=") {
+                out.push_str("Enabled=1\r\n");
+            } else {
+                out.push_str(line);
+                out.push_str("\r\n");
+            }
         } else {
             out.push_str(line);
             out.push_str("\r\n");
         }
     }
-    Some((skin_name, out))
+    let final_ini = if let Some(pal) = palette {
+        apply_palette_to_ini(&out, pal)
+    } else {
+        out
+    };
+    Some((skin_name, final_ini))
+}
+
+/// Render an authentic, live-GDI+ preview thumbnail of any `WidgetVariant` using the exact same
+/// `renderer::render_skin` pipeline that paints widgets on the desktop.
+pub fn render_widget_variant_preview(
+    variant: &WidgetVariant,
+    palette: Option<&WallpaperPalette>,
+    cache: &mut crate::renderer::RenderCache,
+) -> Option<Arc<ThumbImage>> {
+    use crate::audio::AudioBands;
+    use crate::devices::{ConnectedDevice, DeviceIcon};
+    use crate::media::MediaState;
+    use crate::metrics::MeasureSample;
+
+    let (skin_name, ini) = build_widget_variant_ini(variant, WidgetSize::Medium, 0, 0, palette)?;
+    let skin = crate::ini::parse_skin_ini(skin_name, Path::new("preview.ini"), &ini);
+    let w = skin.width.max(1);
+    let h = skin.height.max(1);
+    let mut surface = LayeredSurface::new(w, h)?;
+
+    // Realistic sample values so every clock/media/system/device preview looks alive
+    let mut samples: HashMap<String, MeasureSample> = HashMap::new();
+    let time_str = if ini.contains("%H:%M:%S") {
+        "10:24:08"
+    } else if ini.contains("%p") {
+        "10:24 AM"
+    } else {
+        "10:24"
+    };
+    let push_s = |map: &mut HashMap<String, MeasureSample>, k: &str, v: f64, t: &str| {
+        map.insert(
+            k.to_string(),
+            MeasureSample {
+                value: v,
+                min: 0.0,
+                max: 100.0,
+                text: t.to_string(),
+                history: vec![18.0, 24.0, 31.0, 27.0, 38.0, 33.0, 26.0, 34.0, 28.0, 24.0].into(),
+            },
+        );
+    };
+    push_s(&mut samples, "MeasureTime", 0.0, time_str);
+    push_s(&mut samples, "MeasureDate", 0.0, "Sunday, Oct 12");
+    push_s(&mut samples, "MeasureBat", 84.0, "84");
+    push_s(&mut samples, "MeasureUptime", 0.0, "04:12");
+    push_s(&mut samples, "MeasureCpu", 28.0, "28");
+    push_s(&mut samples, "MeasureRam", 54.0, "54");
+    push_s(&mut samples, "MeasureNetIn", 142.0, "142 Mbps");
+    push_s(&mut samples, "MeasureNetOut", 24.0, "24 Mbps");
+    push_s(&mut samples, "MeasureNetName", 0.0, "Wi-Fi");
+    push_s(&mut samples, "MeasureTitle", 0.0, "Sunset Lover");
+    push_s(&mut samples, "MeasureArtist", 0.0, "Petit Biscuit");
+    push_s(&mut samples, "MeasureStatus", 0.0, "Playing");
+
+    let devices = vec![
+        ConnectedDevice {
+            name: "Laptop".to_string(),
+            battery: Some(84),
+            icon: DeviceIcon::Pc,
+            charging: false,
+        },
+        ConnectedDevice {
+            name: "Buds".to_string(),
+            battery: Some(92),
+            icon: DeviceIcon::Headphones,
+            charging: false,
+        },
+        ConnectedDevice {
+            name: "Phone".to_string(),
+            battery: Some(71),
+            icon: DeviceIcon::Phone,
+            charging: false,
+        },
+    ];
+    let media = MediaState {
+        title: "Sunset Lover".to_string(),
+        artist: "Petit Biscuit".to_string(),
+        is_playing: true,
+        has_session: true,
+        ..Default::default()
+    };
+    let audio = AudioBands {
+        bars: [0.68, 0.82, 0.74, 0.56, 0.64, 0.78, 0.62, 0.48, 0.54, 0.42, 0.36, 0.28],
+        active: true,
+    };
+
+    crate::renderer::render_skin(
+        &mut surface,
+        &skin,
+        &samples,
+        &devices,
+        &media,
+        &audio,
+        None,
+        1.0,
+        cache,
+    );
+
+    Some(Arc::new(ThumbImage {
+        width: w as u32,
+        height: h as u32,
+        pbgra: surface.copy_pbgra(),
+    }))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1201,15 +1541,37 @@ mod tests {
                 WidgetSize::ExtraLarge,
             ] {
                 let (skin_name, ini) =
-                    build_widget_variant_ini(v, sz, 120, 80).expect("variant ini");
+                    build_widget_variant_ini(v, sz, 1200, 700, None).expect("variant ini");
                 let parsed = crate::ini::parse_skin_ini(skin_name, Path::new("v.ini"), &ini);
                 assert!(parsed.enabled, "{} should be enabled", v.id);
-                assert_eq!(parsed.x, 120);
-                assert_eq!(parsed.y, 80);
+                assert_eq!(parsed.x, 1200);
+                assert_eq!(parsed.y, 700);
                 assert!((parsed.scale - sz.scale()).abs() < 0.01);
                 assert!(!parsed.meters.is_empty(), "{} has no meters", v.id);
+                for (mi, m) in parsed.meters.iter().enumerate() {
+                    assert!(
+                        m.x < parsed.width as f32 && m.y < parsed.height as f32,
+                        "{} meter #{mi} leaked outside canvas ({}, {}) vs ({}x{})",
+                        v.id,
+                        m.x,
+                        m.y,
+                        parsed.width,
+                        parsed.height
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn wallpaper_palette_adapts_for_light_and_dark_thumbs() {
+        let light = render_shader_thumb("ZenSand.hlsl", 64, 40);
+        let dark = render_shader_thumb("CyberGrid.hlsl", 64, 40);
+        let p_light = extract_wallpaper_palette(&light);
+        let p_dark = extract_wallpaper_palette(&dark);
+        assert!(p_light.is_light, "ZenSand should be detected as light");
+        assert!(!p_dark.is_light, "CyberGrid should be detected as dark");
+        assert_ne!(p_light.text_color, p_dark.text_color);
     }
 
     #[test]

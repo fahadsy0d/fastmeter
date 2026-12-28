@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub const CC_CLASS: &str = "FastMeterControlCenterClass";
-pub const CC_WIDTH: i32 = 660;
-pub const CC_HEIGHT: i32 = 486;
+pub const CC_WIDTH: i32 = 900;
+pub const CC_HEIGHT: i32 = 640;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcTab {
@@ -47,6 +47,7 @@ pub enum CcAction {
     SelectWidgetSize(WidgetSize),
     SelectWidgetTag(StyleTag),
     ApplyWidgetVariant(&'static str),
+    ToggleMatchWallpaper,
     ToggleLockAll,
     CycleGridSnap,
     AutoAlignWidgets,
@@ -94,6 +95,8 @@ pub struct CcViewModel<'a> {
     pub widget_size: WidgetSize,
     pub widget_tag: StyleTag,
     pub active_variants: &'a HashMap<String, String>,
+    pub widget_previews: &'a HashMap<String, Arc<ThumbImage>>,
+    pub match_wallpaper_colors: bool,
     pub logon_task_enabled: bool,
     pub reg_startup_enabled: bool,
     pub hotkey_failures: &'a [&'static str],
@@ -285,7 +288,7 @@ pub fn render_control_center(
         cache,
         cc,
         16.0,
-        396.0,
+        h - 90.0,
         132.0,
         32.0,
         if vm.peeking { "Unpeek Panel" } else { "Peek Panel" },
@@ -298,7 +301,7 @@ pub fn render_control_center(
         cache,
         cc,
         16.0,
-        436.0,
+        h - 50.0,
         132.0,
         32.0,
         if vm.panel_visible { "Hide Panel" } else { "Show Panel" },
@@ -752,9 +755,9 @@ fn render_wallpapers_tab(
         g,
         cache,
         cc,
-        x + 296.0,
+        x + w - 166.0,
         y + 13.0,
-        92.0,
+        96.0,
         28.0,
         if vm.wp_user_paused { "Resume" } else { "Pause" },
         vm.wp_user_paused,
@@ -1006,13 +1009,13 @@ fn render_widgets_tab(
     w: f32,
     s: f32,
 ) -> f32 {
-    // Row 1: Category selector (All | Clock | Media | System | Devices) + Quick layout buttons
+    // Row 1: Category selector (All | Clock | Media | System | Devices) + Adaptive Color + Quick layout
     let cats = [
-        (WidgetCategory::All, "All", 42.0),
-        (WidgetCategory::Clock, "Clock", 58.0),
-        (WidgetCategory::Media, "Media", 60.0),
-        (WidgetCategory::System, "System", 66.0),
-        (WidgetCategory::Devices, "Devices", 68.0),
+        (WidgetCategory::All, "All", 46.0),
+        (WidgetCategory::Clock, "Clock", 62.0),
+        (WidgetCategory::Media, "Media", 64.0),
+        (WidgetCategory::System, "System", 70.0),
+        (WidgetCategory::Devices, "Devices", 74.0),
     ];
     let mut cx_btn = x;
     for (cat, label, bw) in cats {
@@ -1023,22 +1026,39 @@ fn render_widgets_tab(
             cx_btn,
             y,
             bw,
-            26.0,
+            28.0,
             label,
             vm.widget_category == cat,
             vm.hovered_idx,
             CcAction::SelectWidgetCategory(cat),
         );
-        cx_btn += bw + 5.0;
+        cx_btn += bw + 6.0;
     }
     draw_pill_button(
         g,
         cache,
         cc,
-        x + w - 148.0,
+        x + w - 314.0,
         y,
-        52.0,
-        26.0,
+        132.0,
+        28.0,
+        if vm.match_wallpaper_colors {
+            "Match Wallpaper: On"
+        } else {
+            "Match Wallpaper"
+        },
+        vm.match_wallpaper_colors,
+        vm.hovered_idx,
+        CcAction::ToggleMatchWallpaper,
+    );
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        x + w - 174.0,
+        y,
+        56.0,
+        28.0,
         "Align",
         false,
         vm.hovered_idx,
@@ -1048,11 +1068,11 @@ fn render_widgets_tab(
         g,
         cache,
         cc,
-        x + w - 92.0,
+        x + w - 112.0,
         y,
-        44.0,
-        26.0,
-        if vm.grid_snap_px > 0 { "Grid" } else { "Free" },
+        54.0,
+        28.0,
+        if vm.grid_snap_px > 0 { "Snap" } else { "Free" },
         vm.grid_snap_px > 0,
         vm.hovered_idx,
         CcAction::CycleGridSnap,
@@ -1061,10 +1081,10 @@ fn render_widgets_tab(
         g,
         cache,
         cc,
-        x + w - 44.0,
+        x + w - 52.0,
         y,
-        44.0,
-        26.0,
+        52.0,
+        28.0,
         if vm.global_locked { "Lock" } else { "Drag" },
         vm.global_locked,
         vm.hovered_idx,
@@ -1072,22 +1092,22 @@ fn render_widgets_tab(
     );
 
     // Row 2: Size selector (S | M | L | XL) + active category On/Off & Click-Thru controls
-    let row2_y = y + 32.0;
+    let row2_y = y + 36.0;
     draw_text(
         g,
         cache,
         "Size:",
         x + 2.0,
-        row2_y + 4.0,
-        36.0,
+        row2_y + 5.0,
+        40.0,
         16.0,
         s,
-        8.8,
+        9.2,
         FontWeight::Bold,
         Color::from_rgba(148, 163, 184, 230),
         Align::Near,
     );
-    let mut sx_btn = x + 40.0;
+    let mut sx_btn = x + 44.0;
     for sz in [
         WidgetSize::Small,
         WidgetSize::Medium,
@@ -1100,14 +1120,14 @@ fn render_widgets_tab(
             cc,
             sx_btn,
             row2_y,
-            34.0,
-            24.0,
+            40.0,
+            26.0,
             sz.label(),
             vm.widget_size == sz,
             vm.hovered_idx,
             CcAction::SelectWidgetSize(sz),
         );
-        sx_btn += 39.0;
+        sx_btn += 46.0;
     }
 
     // If a specific category is selected, show its Enable switch + Click-Thru toggle right here
@@ -1122,10 +1142,10 @@ fn render_widgets_tab(
                 g,
                 cache,
                 cc,
-                x + w - 146.0,
+                x + w - 154.0,
                 row2_y,
-                84.0,
-                24.0,
+                92.0,
+                26.0,
                 "Click-Thru",
                 skin.click_through,
                 vm.hovered_idx,
@@ -1135,7 +1155,7 @@ fn render_widgets_tab(
                 g,
                 cc,
                 x + w - 54.0,
-                row2_y + 1.0,
+                row2_y + 2.0,
                 skin.enabled,
                 CcAction::ToggleSkinEnabled(skin_idx),
             );
@@ -1145,10 +1165,10 @@ fn render_widgets_tab(
             g,
             cache,
             cc,
-            x + w - 134.0,
+            x + w - 144.0,
             row2_y,
-            62.0,
-            24.0,
+            68.0,
+            26.0,
             "Reload",
             false,
             vm.hovered_idx,
@@ -1158,10 +1178,10 @@ fn render_widgets_tab(
             g,
             cache,
             cc,
-            x + w - 66.0,
+            x + w - 70.0,
             row2_y,
-            66.0,
-            24.0,
+            70.0,
+            26.0,
             "Folder",
             false,
             vm.hovered_idx,
@@ -1170,7 +1190,7 @@ fn render_widgets_tab(
     }
 
     // Row 3: Cross-category Style Tag Filter (All | Zen | Glass | Cozy | Noir | Space | Cyber | Work)
-    let row3_y = y + 62.0;
+    let row3_y = y + 70.0;
     let tags = [
         StyleTag::All,
         StyleTag::Zen,
@@ -1181,7 +1201,7 @@ fn render_widgets_tab(
         StyleTag::Cyber,
         StyleTag::Work,
     ];
-    let tag_gap = 4.0;
+    let tag_gap = 6.0;
     let tag_w = (w - tag_gap * ((tags.len() as f32) - 1.0)) / (tags.len() as f32);
     for (i, tag) in tags.iter().enumerate() {
         let tx = x + (i as f32) * (tag_w + tag_gap);
@@ -1192,7 +1212,7 @@ fn render_widgets_tab(
             tx,
             row3_y,
             tag_w,
-            22.0,
+            24.0,
             tag.label(),
             vm.widget_tag == *tag,
             vm.hovered_idx,
@@ -1200,8 +1220,8 @@ fn render_widgets_tab(
         );
     }
 
-    let clip_top = y + 90.0;
-    let clip_bottom = CC_HEIGHT as f32 - 12.0;
+    let clip_top = y + 102.0;
+    let clip_bottom = CC_HEIGHT as f32 - 14.0;
     cc.clip_y = Some((clip_top, clip_bottom));
     unsafe {
         GdipSetClipRect(
@@ -1222,15 +1242,17 @@ fn render_widgets_tab(
         })
         .collect();
 
-    let mut cur_y = y + 94.0 - vm.scroll_y;
-    let col_w = (w - 10.0) * 0.5;
-    let card_h = 64.0f32;
+    let mut cur_y = y + 106.0 - vm.scroll_y;
+    let col_gap = 12.0;
+    let col_w = (w - col_gap) * 0.5;
+    let card_h = 148.0f32;
+    let preview_h = 94.0f32;
 
     for (idx, v) in filtered.iter().enumerate() {
         let col = idx % 2;
         let row = idx / 2;
-        let cx = x + (col as f32) * (col_w + 10.0);
-        let cy = cur_y + (row as f32) * (card_h + 8.0);
+        let cx = x + (col as f32) * (col_w + col_gap);
+        let cy = cur_y + (row as f32) * (card_h + 12.0);
         if cy + card_h <= clip_top || cy >= clip_bottom {
             continue;
         }
@@ -1250,9 +1272,9 @@ fn render_widgets_tab(
             Color::from_rgba(255, 255, 255, 9)
         };
         let border = if is_active {
-            v.preview_accent.with_alpha(210)
+            v.preview_accent.with_alpha(220)
         } else {
-            Color::from_rgba(255, 255, 255, 20)
+            Color::from_rgba(255, 255, 255, 22)
         };
         draw_rounded_box(
             g,
@@ -1260,76 +1282,87 @@ fn render_widgets_tab(
             cy * s,
             col_w * s,
             card_h * s,
-            10.0 * s,
+            12.0 * s,
             fill,
             border,
-            (if is_active { 1.5 } else { 1.0 }) * s,
+            (if is_active { 1.6 } else { 1.0 }) * s,
         );
 
-        // Mini widget visual swatch
+        // Live-rendered widget preview canvas
+        let px = cx + 8.0;
+        let py = cy + 8.0;
+        let pw = col_w - 16.0;
+        let ph = preview_h;
+        let backdrop = if matches!(v.tag, StyleTag::Zen | StyleTag::Cozy) && !vm.match_wallpaper_colors {
+            Color::from_rgba(232, 226, 214, 240)
+        } else if matches!(v.tag, StyleTag::Glass) && !vm.match_wallpaper_colors {
+            Color::from_rgba(68, 76, 148, 220)
+        } else {
+            Color::from_rgba(10, 14, 24, 225)
+        };
         draw_rounded_box(
             g,
-            (cx + 8.0) * s,
-            (cy + 10.0) * s,
-            44.0 * s,
-            44.0 * s,
-            8.0 * s,
-            v.preview_bg,
-            v.preview_border,
-            1.2 * s,
-        );
-        draw_rounded_box(
-            g,
-            (cx + 14.0) * s,
-            (cy + 20.0) * s,
-            32.0 * s,
-            5.0 * s,
-            2.5 * s,
-            v.preview_accent,
-            Color::TRANSPARENT,
-            0.0,
-        );
-        draw_rounded_box(
-            g,
-            (cx + 14.0) * s,
-            (cy + 30.0) * s,
-            22.0 * s,
-            4.0 * s,
-            2.0 * s,
-            v.preview_accent.with_alpha(150),
-            Color::TRANSPARENT,
-            0.0,
+            px * s,
+            py * s,
+            pw * s,
+            ph * s,
+            9.0 * s,
+            backdrop,
+            Color::from_rgba(255, 255, 255, 26),
+            1.0 * s,
         );
 
-        // Category + Style tag pill text
-        draw_text(
-            g,
-            cache,
-            &format!("{} • {}", v.category.badge(), v.tag.label().to_ascii_uppercase()),
-            cx + 60.0,
-            cy + 8.0,
-            col_w - 68.0,
-            13.0,
-            s,
-            7.2,
-            FontWeight::Bold,
-            if is_active {
-                v.preview_accent
-            } else {
-                Color::from_rgba(125, 211, 252, 200)
-            },
-            Align::Near,
-        );
+        if let Some(thumb) = vm.widget_previews.get(v.id) {
+            let cache_key = format!("wpv:{}:{}", v.id, if vm.match_wallpaper_colors { "m" } else { "d" });
+            if let Some(img_ptr) = cache.get_thumb_image(&cache_key, thumb) {
+                let tw = thumb.width.max(1) as f32;
+                let th = thumb.height.max(1) as f32;
+                let avail_w = (pw - 14.0).max(8.0);
+                let avail_h = (ph - 10.0).max(8.0);
+                let fit = (avail_w / tw).min(avail_h / th).min(1.0);
+                let dw = tw * fit;
+                let dh = th * fit;
+                let dx = px + (pw - dw) * 0.5;
+                let dy = py + (ph - dh) * 0.5;
+                if let Some(clip_path) =
+                    GpPath::rounded_rect(px * s, py * s, pw * s, ph * s, 9.0 * s)
+                {
+                    unsafe {
+                        GdipSetClipPath(g.0, clip_path.0, 1 /* COMBINE_MODE_INTERSECT */);
+                        GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
+                        GdipDrawImageRectI(
+                            g.0,
+                            img_ptr,
+                            (dx * s).round() as i32,
+                            (dy * s).round() as i32,
+                            (dw * s).round().max(1.0) as i32,
+                            (dh * s).round().max(1.0) as i32,
+                        );
+                        GdipSetClipRect(
+                            g.0,
+                            (x - 2.0) * s,
+                            clip_top * s,
+                            (w + 4.0) * s,
+                            (clip_bottom - clip_top) * s,
+                            COMBINE_MODE_REPLACE,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Card footer: title + subtitle + active badge
+        let fy = py + ph + 7.0;
         draw_text(
             g,
             cache,
             v.name,
-            cx + 60.0,
-            cy + 21.0,
-            col_w - 68.0,
+            cx + 12.0,
+            fy,
+            col_w - 96.0,
             18.0,
             s,
-            10.0,
+            10.2,
             FontWeight::Bold,
             Color::from_rgba(244, 247, 255, 255),
             Align::Near,
@@ -1337,13 +1370,35 @@ fn render_widgets_tab(
         draw_text(
             g,
             cache,
-            v.subtitle,
-            cx + 60.0,
-            cy + 40.0,
-            col_w - 68.0,
+            if is_active {
+                "ACTIVE"
+            } else {
+                v.tag.label()
+            },
+            cx + col_w - 80.0,
+            fy + 2.0,
+            68.0,
             15.0,
             s,
-            7.6,
+            7.8,
+            FontWeight::Bold,
+            if is_active {
+                v.preview_accent
+            } else {
+                Color::from_rgba(125, 211, 252, 200)
+            },
+            Align::Far,
+        );
+        draw_text(
+            g,
+            cache,
+            &format!("{} • {}", v.category.badge(), v.subtitle),
+            cx + 12.0,
+            fy + 19.0,
+            col_w - 24.0,
+            15.0,
+            s,
+            7.8,
             FontWeight::Regular,
             Color::from_rgba(148, 163, 184, 220),
             Align::Near,
@@ -1353,7 +1408,7 @@ fn render_widgets_tab(
     }
 
     let rows = filtered.len().div_ceil(2);
-    cur_y += (rows as f32) * (card_h + 8.0) + 8.0;
+    cur_y += (rows as f32) * (card_h + 12.0) + 10.0;
 
     cc.clip_y = None;
     unsafe { GdipResetClip(g.0) };
@@ -2082,6 +2137,8 @@ mod tests {
             widget_size: WidgetSize::Medium,
             widget_tag: StyleTag::All,
             active_variants: &empty_variants,
+            widget_previews: &empty_thumbs,
+            match_wallpaper_colors: false,
             logon_task_enabled: true,
             reg_startup_enabled: false,
             hotkey_failures: &[],
@@ -2204,6 +2261,8 @@ mod tests {
             widget_size: WidgetSize::Medium,
             widget_tag: StyleTag::All,
             active_variants: &empty_variants,
+            widget_previews: &empty_thumbs,
+            match_wallpaper_colors: false,
             logon_task_enabled: false,
             reg_startup_enabled: false,
             hotkey_failures: &[],

@@ -60,7 +60,7 @@ pub fn compute_snap(
         };
     }
 
-    let threshold = (10.0 * dpi_scale).round().max(4.0) as i32;
+    let threshold = (14.0 * dpi_scale).round().max(6.0) as i32;
     let margin = (16.0 * dpi_scale).round() as i32;
     let gap = (10.0 * dpi_scale).round() as i32;
     let step = ((grid_px as f32) * dpi_scale).round().max(4.0) as i32;
@@ -421,17 +421,18 @@ impl GridOverlay {
                 }
             }
 
-            // Compact coordinate + snap HUD pill below or above dragged widget
-            let lx = ((drag_rect.x as f32) / s).round() as i32;
-            let ly = ((drag_rect.y as f32) / s).round() as i32;
+            // Clean, number-free snap indicator pill below or above dragged widget
             let mode_str = if bypass_alt {
-                "Free (Alt)"
+                "Free Move (Alt)"
+            } else if snap.snapped_kind == Some("Aligned") {
+                "Aligned"
+            } else if grid_px > 0 {
+                "Snapped"
             } else {
-                snap.snapped_kind.unwrap_or("Free")
+                "Free Move"
             };
-            let label = format!("X: {lx}  Y: {ly}  •  {mode_str}");
-            let pill_w = 188.0 * s;
-            let pill_h = 24.0 * s;
+            let pill_w = 104.0 * s;
+            let pill_h = 22.0 * s;
             let pill_x = ((drag_rect.x as f32 - ox) + (drag_rect.w as f32 - pill_w) * 0.5)
                 .clamp(margin, (w - pill_w - margin).max(margin));
             let below_y = (drag_rect.y as f32 - oy) + drag_rect.h as f32 + 8.0 * s;
@@ -448,7 +449,7 @@ impl GridOverlay {
                 pill_w,
                 pill_h,
                 7.0 * s,
-                Color::from_rgba(14, 17, 26, 236),
+                Color::from_rgba(14, 17, 26, 226),
                 Color::from_rgba(56, 189, 248, 120),
                 1.0 * s,
             );
@@ -457,7 +458,7 @@ impl GridOverlay {
                 cache.get_format(Align::Center, Align::Center),
                 cache.get_brush(Color::from_rgba(226, 232, 240, 250)),
             ) {
-                let wide = to_wide(&label);
+                let wide = to_wide(mode_str);
                 let rect = RectF {
                     X: pill_x,
                     Y: pill_y,

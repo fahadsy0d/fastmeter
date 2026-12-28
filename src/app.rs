@@ -16,8 +16,9 @@ use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSa
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
 use crate::styles::{
-    build_look_skins, build_widget_variant_ini, pick_wallpaper_file, StyleTag, ThumbCache,
-    WidgetCategory, WidgetSize, DESKTOP_LOOKS, WIDGET_VARIANTS,
+    apply_palette_to_ini, build_look_skins, build_widget_variant_ini, extract_wallpaper_palette,
+    pick_wallpaper_file, render_shader_thumb, render_widget_variant_preview, StyleTag, ThumbCache,
+    ThumbImage, WallpaperPalette, WidgetCategory, WidgetSize, DESKTOP_LOOKS, WIDGET_VARIANTS,
 };
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
@@ -27,6 +28,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use std::sync::Arc;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TASK_NAME: &str = "FastMeter";
@@ -87,6 +89,8 @@ pub struct WidgetInstance {
     pub render_scale: f32,
     pub screen_x: i32,
     pub screen_y: i32,
+    pub drag_pending: bool,
+    pub drag_start_cursor: POINT,
     pub dragging: bool,
     pub drag_offset: POINT,
     pub hovered_meter: Option<usize>,
@@ -116,6 +120,8 @@ pub struct AppState {
     pub widget_size: WidgetSize,
     pub widget_tag: StyleTag,
     pub active_variants: HashMap<String, String>,
+    pub widget_previews: HashMap<String, Arc<ThumbImage>>,
+    pub match_wallpaper_colors: bool,
     pub widgets: Vec<Box<WidgetInstance>>,
     pub sampler: SystemSampler,
     pub need_cpu: bool,
@@ -175,6 +181,8 @@ impl AppState {
             widget_size: WidgetSize::Medium,
             widget_tag: StyleTag::All,
             active_variants: HashMap::new(),
+            widget_previews: HashMap::new(),
+            match_wallpaper_colors: false,
             widgets: Vec::new(),
             sampler: SystemSampler::new(0.0),
             need_cpu: false,
@@ -194,7 +202,7 @@ impl AppState {
             last_notified_update: None,
             cached_logon_task: false,
             cached_reg_autostart: false,
-            grid_snap_px: 12,
+            grid_snap_px: 24,
             grid_overlay: None,
             hotkey_failures: Vec::new(),
             peeking: false,
@@ -609,6 +617,8 @@ impl AppState {
                 render_scale,
                 screen_x: sx,
                 screen_y: sy,
+                drag_pending: false,
+                drag_start_cursor: POINT::default(),
                 dragging: false,
                 drag_offset: POINT::default(),
                 hovered_meter: None,
@@ -1447,9 +1457,54 @@ impl AppState {
         }
     }
 
+    fn current_wallpaper_palette(&self) -> Option<WallpaperPalette> {
+        let active = self.wallpaper.as_ref().map(|w| w.config.active.as_str())?;
+        let thumbs = self.thumb_cache.snapshot();
+        if let Some(t) = thumbs.get(active) {
+            return Some(extract_wallpaper_palette(t));
+        }
+        if active.to_ascii_lowercase().ends_with(".hlsl") {
+            let t = render_shader_thumb(active, 96, 60);
+            return Some(extract_wallpaper_palette(&t));
+        }
+        None
+    }
+
+    fn apply_wallpaper_palette_to_all_skins(&mut self) {
+        let Some(pal) = self.current_wallpaper_palette() else {
+            return;
+        };
+        for skin in &self.all_skins {
+            if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                let updated = apply_palette_to_ini(&raw, &pal);
+                let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+            }
+        }
+        self.reload_skins(false);
+    }
+
     pub fn repaint_control_center(&mut self) {
         if self.control_center.is_none() {
             return;
+        }
+        let need_previews = self
+            .control_center
+            .as_ref()
+            .is_some_and(|c| c.tab == CcTab::Widgets)
+            && self.widget_previews.is_empty();
+        if need_previews {
+            let pal = if self.match_wallpaper_colors {
+                self.current_wallpaper_palette()
+            } else {
+                None
+            };
+            for v in WIDGET_VARIANTS {
+                if let Some(img) =
+                    render_widget_variant_preview(v, pal.as_ref(), &mut self.render_cache)
+                {
+                    self.widget_previews.insert(v.id.to_string(), img);
+                }
+            }
         }
         let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
         let update_status = self.updater.snapshot();
@@ -1495,6 +1550,8 @@ impl AppState {
             widget_size: self.widget_size,
             widget_tag: self.widget_tag,
             active_variants: &self.active_variants,
+            widget_previews: &self.widget_previews,
+            match_wallpaper_colors: self.match_wallpaper_colors,
             logon_task_enabled: self.cached_logon_task,
             reg_startup_enabled: self.cached_reg_autostart,
             hotkey_failures: &self.hotkey_failures,
@@ -1622,6 +1679,10 @@ impl AppState {
                 if let Some(ref mut wp) = self.wallpaper {
                     wp.set_active(&name);
                 }
+                if self.match_wallpaper_colors {
+                    self.widget_previews.clear();
+                    self.apply_wallpaper_palette_to_all_skins();
+                }
             }
             CcAction::SelectWidgetCategory(cat) => {
                 self.widget_category = cat;
@@ -1664,9 +1725,18 @@ impl AppState {
                         .find(|s| s.name.eq_ignore_ascii_case(target_name))
                         .map(|s| (s.x, s.y))
                         .unwrap_or((40, 40));
-                    if let Some((skin_name, content)) =
-                        build_widget_variant_ini(variant, self.widget_size, cur_x, cur_y)
-                    {
+                    let pal = if self.match_wallpaper_colors {
+                        self.current_wallpaper_palette()
+                    } else {
+                        None
+                    };
+                    if let Some((skin_name, content)) = build_widget_variant_ini(
+                        variant,
+                        self.widget_size,
+                        cur_x,
+                        cur_y,
+                        pal.as_ref(),
+                    ) {
                         let skin_dir = self.skins_dir.join(skin_name);
                         let _ = std::fs::create_dir_all(&skin_dir);
                         let ini_path = skin_dir.join(format!("{skin_name}.ini"));
@@ -1682,6 +1752,13 @@ impl AppState {
                         self.active_look = None;
                         self.reload_skins(false);
                     }
+                }
+            }
+            CcAction::ToggleMatchWallpaper => {
+                self.match_wallpaper_colors = !self.match_wallpaper_colors;
+                self.widget_previews.clear();
+                if self.match_wallpaper_colors {
+                    self.apply_wallpaper_palette_to_all_skins();
                 }
             }
             CcAction::ToggleLockAll => self.global_locked = !self.global_locked,
@@ -1730,11 +1807,7 @@ impl AppState {
     }
 
     pub fn cycle_grid_snap(&mut self) {
-        self.grid_snap_px = match self.grid_snap_px {
-            12 => 20,
-            20 => 0,
-            _ => 12,
-        };
+        self.grid_snap_px = if self.grid_snap_px > 0 { 0 } else { 24 };
     }
 
     pub fn auto_align_widgets(&mut self) {
@@ -1789,12 +1862,15 @@ impl AppState {
         let Some(w) = self.widgets.get_mut(widget_idx) else {
             return;
         };
-        if !w.dragging {
-            return;
-        }
+        let was_dragging = w.dragging;
+        let was_pending = w.drag_pending;
         w.dragging = false;
-        if release_capture {
+        w.drag_pending = false;
+        if release_capture && (was_dragging || was_pending) {
             unsafe { ReleaseCapture() };
+        }
+        if !was_dragging {
+            return;
         }
         let lx = to_logical_coord(w.screen_x, w.dpi_scale);
         let ly = to_logical_coord(w.screen_y, w.dpi_scale);
@@ -2147,44 +2223,58 @@ unsafe extern "system" fn widget_wnd_proc(
                     GetCursorPos(&mut pt);
                     SetCapture(hwnd);
                 }
-                let (wx, wy, ww, wh, dpi_scale) = {
-                    let w = &mut app.widgets[widget_idx];
-                    w.dragging = true;
-                    w.drag_offset = POINT {
-                        x: pt.x - w.screen_x,
-                        y: pt.y - w.screen_y,
-                    };
-                    (w.screen_x, w.screen_y, w.surface.width, w.surface.height, w.dpi_scale)
+                let w = &mut app.widgets[widget_idx];
+                w.drag_pending = true;
+                w.drag_start_cursor = pt;
+                w.dragging = false;
+                w.drag_offset = POINT {
+                    x: pt.x - w.screen_x,
+                    y: pt.y - w.screen_y,
                 };
-                if app.grid_overlay.is_none() {
-                    if let Some(mut ov) = GridOverlay::create(
-                        app.hinstance,
-                        &app.grid_class_wide,
-                        pt,
-                        dpi_scale,
-                    ) {
-                        let drag_rect = SnapRect { x: wx, y: wy, w: ww, h: wh };
-                        let alt_bypass = unsafe { GetKeyState(VK_MENU) } < 0;
-                        let snap = crate::grid::SnapResult {
-                            x: wx,
-                            y: wy,
-                            guides: Vec::new(),
-                            snapped_kind: None,
-                        };
-                        ov.render(
-                            app.grid_snap_px,
-                            drag_rect,
-                            &snap,
-                            alt_bypass,
-                            &mut app.render_cache,
-                        );
-                        app.grid_overlay = Some(ov);
-                    }
-                }
             }
             0
         }
         WM_MOUSEMOVE => {
+            if app.widgets[widget_idx].drag_pending && !app.widgets[widget_idx].dragging {
+                let mut pt = POINT::default();
+                unsafe { GetCursorPos(&mut pt) };
+                let dx = (pt.x - app.widgets[widget_idx].drag_start_cursor.x).abs();
+                let dy = (pt.y - app.widgets[widget_idx].drag_start_cursor.y).abs();
+                let deadzone = (10.0 * app.widgets[widget_idx].dpi_scale).round().max(8.0) as i32;
+                if dx >= deadzone || dy >= deadzone {
+                    let (wx, wy, ww, wh, dpi_scale) = {
+                        let w = &mut app.widgets[widget_idx];
+                        w.drag_pending = false;
+                        w.dragging = true;
+                        (w.screen_x, w.screen_y, w.surface.width, w.surface.height, w.dpi_scale)
+                    };
+                    if app.grid_overlay.is_none() {
+                        if let Some(mut ov) = GridOverlay::create(
+                            app.hinstance,
+                            &app.grid_class_wide,
+                            pt,
+                            dpi_scale,
+                        ) {
+                            let drag_rect = SnapRect { x: wx, y: wy, w: ww, h: wh };
+                            let alt_bypass = unsafe { GetKeyState(VK_MENU) } < 0;
+                            let snap = crate::grid::SnapResult {
+                                x: wx,
+                                y: wy,
+                                guides: Vec::new(),
+                                snapped_kind: None,
+                            };
+                            ov.render(
+                                app.grid_snap_px,
+                                drag_rect,
+                                &snap,
+                                alt_bypass,
+                                &mut app.render_cache,
+                            );
+                            app.grid_overlay = Some(ov);
+                        }
+                    }
+                }
+            }
             if app.widgets[widget_idx].dragging {
                 let mut pt = POINT::default();
                 unsafe { GetCursorPos(&mut pt) };
