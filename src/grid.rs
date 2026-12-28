@@ -62,7 +62,7 @@ pub fn compute_snap(
 
     let threshold = (14.0 * dpi_scale).round().max(6.0) as i32;
     let margin = (16.0 * dpi_scale).round() as i32;
-    let gap = (10.0 * dpi_scale).round() as i32;
+    let gap = (12.0 * dpi_scale).round() as i32;
     let step = ((grid_px as f32) * dpi_scale).round().max(4.0) as i32;
 
     let mut guides = Vec::new();
@@ -203,7 +203,7 @@ pub fn compute_auto_arrange(
     dpi_scale: f32,
 ) -> Vec<(i32, i32)> {
     let margin = (16.0 * dpi_scale).round() as i32;
-    let gap = (10.0 * dpi_scale).round() as i32;
+    let gap = (12.0 * dpi_scale).round() as i32;
     let mut positions = Vec::with_capacity(sizes.len());
 
     let mut col_right = work_rect.right - margin;
@@ -502,10 +502,10 @@ mod tests {
             h: 98,
         }];
 
-        // Dragged near Clock's left edge (1643) & 10px stack gap below (16+98+10 = 124) -> snaps cleanly!
-        let res = compute_snap(1644, 127, 264, 226, work, 1.0, 12, &others, false);
+        // Dragged near Clock's left edge (1643) & 12px Bento gap below (16+98+12 = 126) -> snaps cleanly!
+        let res = compute_snap(1644, 129, 264, 226, work, 1.0, 12, &others, false);
         assert_eq!(res.x, 1640);
-        assert_eq!(res.y, 124);
+        assert_eq!(res.y, 126);
         assert_eq!(res.snapped_kind, Some("Aligned"));
         assert!(!res.guides.is_empty());
 
@@ -535,10 +535,10 @@ mod tests {
         assert_eq!(pos.len(), 4);
         // First 3 fit in column 1 (x = 1366 - 16 - 264 = 1086)
         assert_eq!(pos[0], (1086, 16));
-        assert_eq!(pos[1], (1086, 124));
-        assert_eq!(pos[2], (1086, 360));
+        assert_eq!(pos[1], (1086, 126));
+        assert_eq!(pos[2], (1086, 364));
         // 4th widget (260px tall) overflows 720-16=704 bottom -> wraps cleanly to column 2!
-        assert_eq!(pos[3], (1086 - 264 - 10, 16));
+        assert_eq!(pos[3], (1086 - 264 - 12, 16));
     }
 
     #[test]
@@ -556,6 +556,6 @@ mod tests {
         let sizes = vec![(264, 98), (264, 226)];
         let pos = compute_auto_arrange(&sizes, secondary_work, 1.0);
         assert_eq!(pos[0], (3840 - 16 - 264, 16));
-        assert_eq!(pos[1], (3840 - 16 - 264, 124));
+        assert_eq!(pos[1], (3840 - 16 - 264, 126));
     }
 }

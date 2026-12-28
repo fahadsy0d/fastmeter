@@ -39,6 +39,7 @@ pub enum StudioCommand {
         name: String,
         scale: f32,
     },
+    SetGlobalScale(f32),
     SetWidgetFont {
         name: String,
         font: String,
@@ -188,6 +189,13 @@ impl StudioServer {
             if !cache.contains_key(id) {
                 cache.insert(id.clone(), encode_thumb_as_bmp(img));
             }
+        }
+    }
+
+    pub fn clear_preview_caches(&self) {
+        if let Ok(mut cache) = self.widget_bmps.lock() {
+            cache.clear();
+            cache.shrink_to_fit();
         }
     }
 
@@ -552,6 +560,7 @@ fn parse_studio_command(m: &HashMap<String, String>) -> Option<StudioCommand> {
             name: m.get("name")?.clone(),
             scale: m.get("scale")?.parse().ok()?,
         }),
+        "set_global_scale" => Some(StudioCommand::SetGlobalScale(m.get("scale")?.parse().ok()?)),
         "set_widget_font" => Some(StudioCommand::SetWidgetFont {
             name: m.get("name")?.clone(),
             font: m.get("font")?.clone(),

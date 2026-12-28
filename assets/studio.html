@@ -265,6 +265,14 @@
       <button class="nav-tab" data-tab="presets">Presets</button>
     </nav>
     <div class="top-actions">
+      <select class="field" id="globalScaleSelect" title="Global Display Scale for all widgets" style="width:auto;padding:6px 10px;font-size:12px;font-weight:600;">
+        <option value="0.85">Scale: 85%</option>
+        <option value="1.00" selected>Scale: 100%</option>
+        <option value="1.15">Scale: 115%</option>
+        <option value="1.25">Scale: 125%</option>
+        <option value="1.40">Scale: 140%</option>
+        <option value="1.50">Scale: 150%</option>
+      </select>
       <button class="btn" id="btnArrange" title="Unlock desktop dragging on soft dot grid">Move Widgets: Off</button>
       <button class="btn" id="btnAutoAlign">Auto-Align</button>
       <button class="btn icon-only" id="btnSettings" title="System & Shortcuts">&#9881;</button>
@@ -284,11 +292,11 @@
           <input class="search-box" id="widgetSearch" placeholder="Search styles..." />
         </div>
         <div class="filter-bar" id="gallerySizeBar">
-          <span style="font-size:11px;font-weight:700;color:var(--sub);letter-spacing:0.06em;text-transform:uppercase;margin-right:2px;">Form Factor:</span>
-          <button class="chip" data-size="S" title="Condensed 1-line floating pill">Small (Pill)</button>
-          <button class="chip active" data-size="M" title="Balanced standard card">Medium (Card)</button>
-          <button class="chip" data-size="L" title="Elaborate detailed card">Large (Detailed)</button>
-          <button class="chip" data-size="XL" title="Hero centerpiece layout">Extra Large (Hero)</button>
+          <span style="font-size:11px;font-weight:700;color:var(--sub);letter-spacing:0.06em;text-transform:uppercase;margin-right:2px;">Grid Size:</span>
+          <button class="chip" data-size="S" title="1x1 Pill (280x52) — 2 Smalls = 1 Medium">Small (1×1)</button>
+          <button class="chip active" data-size="M" title="1x2 Card (280x116) — 2 Mediums = 1 Large">Medium (1×2)</button>
+          <button class="chip" data-size="L" title="1x4 Tall (280x244) — equals 2 Mediums stacked">Large (1×4)</button>
+          <button class="chip" data-size="XL" title="2x3 Wide (572x180) — spans 2 columns cleanly">XL (2×3)</button>
         </div>
         <div class="filter-bar" id="tagBar">
           <button class="chip active" data-tag="All">All Styles</button>
@@ -579,6 +587,9 @@ function pushWheelColor(immediate) {
 function renderAll() {
   if (!state) return;
   document.getElementById('statPill').textContent = `${state.system.boot_ms.toFixed(0)}ms • ${state.system.app_mem_mb.toFixed(1)} MB`;
+  if (state.system.global_scale) {
+    document.getElementById('globalScaleSelect').value = state.system.global_scale.toFixed(2);
+  }
   const btnArr = document.getElementById('btnArrange');
   btnArr.textContent = state.system.arrange_mode ? 'Move Widgets: On' : 'Move Widgets: Off';
   btnArr.classList.toggle('active', state.system.arrange_mode);
@@ -815,6 +826,7 @@ document.getElementById('radiusSlider').oninput = (e) => {
 };
 
 // Topbar & Wallpapers & Modal controls
+document.getElementById('globalScaleSelect').onchange = (e) => apiPost({ op: 'set_global_scale', scale: parseFloat(e.target.value) });
 document.getElementById('btnArrange').onclick = () => apiPost({ op: 'set_arrange_mode', enabled: !(state && state.system.arrange_mode) });
 document.getElementById('btnAutoAlign').onclick = () => apiPost({ op: 'auto_align' });
 document.getElementById('btnSnapToggle').onclick = () => apiPost({ op: 'toggle_grid_snap' });

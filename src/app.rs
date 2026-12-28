@@ -148,6 +148,7 @@ pub struct AppState {
     pub studio: Option<StudioServer>,
     pub selected_widget_name: String,
     pub studio_arrange_mode: bool,
+    pub global_scale: f32,
     pub studio_revision: u64,
     pub updater: UpdateController,
     pub last_notified_update: Option<String>,
@@ -217,6 +218,7 @@ impl AppState {
             studio: None,
             selected_widget_name: "Clock".to_string(),
             studio_arrange_mode: false,
+            global_scale: 1.0,
             studio_revision: 0,
             updater: UpdateController::new(),
             last_notified_update: None,
@@ -1652,7 +1654,7 @@ impl AppState {
             ));
         }
         j.push_str(&format!(
-            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"active_look\":{}}}}}",
+            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{}}}}}",
             self.boot_ms,
             app_mem_mb,
             self.cached_logon_task,
@@ -1660,6 +1662,7 @@ impl AppState {
             self.grid_snap_px > 0,
             self.global_locked,
             self.studio_arrange_mode,
+            self.global_scale,
             json_escape(self.active_look.as_deref().unwrap_or("")),
         ));
         studio.update_state_json(j);
@@ -1747,6 +1750,18 @@ impl AppState {
                         );
                         self.reload_skins(false);
                     }
+                }
+                StudioCommand::SetGlobalScale(scale) => {
+                    let clamped = scale.clamp(0.75, 1.75);
+                    self.global_scale = clamped;
+                    let scale_str = format!("{clamped:.2}");
+                    for skin in &self.all_skins {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Scale", scale_str.clone())],
+                        );
+                    }
+                    self.reload_skins(false);
                 }
                 StudioCommand::SetWidgetFont { name, font } => {
                     if let Some(skin) = self
@@ -1868,8 +1883,11 @@ impl AppState {
                 StudioCommand::InstallUpdate => self.handle_cc_action(CcAction::InstallUpdate),
                 StudioCommand::StudioClosed => {
                     self.studio_arrange_mode = false;
+                    self.widget_previews.clear();
+                    self.widget_previews.shrink_to_fit();
                     if let Some(ref s) = self.studio {
                         s.set_open(false);
+                        s.clear_preview_caches();
                     }
                 }
             }
@@ -2192,6 +2210,7 @@ impl AppState {
                         self.widget_size,
                         cur_x,
                         cur_y,
+                        self.global_scale,
                         pal.as_ref(),
                     ) {
                         let skin_dir = self.skins_dir.join(skin_name);

@@ -1119,11 +1119,24 @@ pub fn is_builtin_shader(filename: &str) -> bool {
     )
 }
 
+/// Strict Modular Bento Grid geometry (A4 -> A3 -> A2 stackability across all widgets):
+/// - Small  (1x1): 280 x 52
+/// - Medium (1x2): 280 x 116 (= 2 * 52 + 12)
+/// - Large  (1x4): 280 x 244 (= 2 * 116 + 12 = 4 * 52 + 3 * 12)
+/// - XL     (2x3): 572 x 180 (W = 2 * 280 + 12, H = 116 + 12 + 52)
+pub const BENTO_COL_W: i32 = 280;
+pub const BENTO_GAP: i32 = 12;
+pub const BENTO_H_SMALL: i32 = 52;
+pub const BENTO_H_MEDIUM: i32 = 116;
+pub const BENTO_H_LARGE: i32 = 244;
+pub const BENTO_W_XL: i32 = BENTO_COL_W * 2 + BENTO_GAP; // 572
+pub const BENTO_H_XL: i32 = BENTO_H_MEDIUM + BENTO_GAP + BENTO_H_SMALL; // 180
+
 fn is_light_look(look: &DesktopLook) -> bool {
     matches!(look.id, "zen-minimal" | "cozy-lofi")
 }
 
-fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, scale: f32) -> String {
     let f = look.font_face;
     let tc = look.text_color;
     let sc = look.subtext_color;
@@ -1132,13 +1145,14 @@ fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -
     let bd = look.border_color;
     let rad = look.corner_radius;
     let borderless = matches!(look.id, "zen-minimal" | "ambient-space" | "stealth-noir");
+    let sc_str = format!("{:.2}", scale.clamp(0.75, 2.0));
 
     match size {
-        // Small (S): Condensed 1-line floating pill (Time + short Date side-by-side)
+        // Small (1x1): 280 x 52 condensed 1-line floating pill
         WidgetSize::Small => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=224\r\nHeight=46\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%a, %b %d\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=16\r\nY=8\r\nW=94\r\nH=30\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=20\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=112\r\nY=14\r\nW=96\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_SMALL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius=24\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%a, %b %d\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=10\r\nW=112\r\nH=32\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=21\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=132\r\nY=17\r\nW=130\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
         ),
-        // Medium (M): Balanced card (Bold Time + Date + Battery %)
+        // Medium (1x2): 280 x 116 (= 2 * Small + 12px gap)
         WidgetSize::Medium => {
             let (card_bg, card_bd, card_bw, card_rad) = if borderless {
                 ("0,0,0,0", "0,0,0,0", 0, "0")
@@ -1146,14 +1160,14 @@ fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -
                 (bg, bd, 1, rad)
             };
             format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=276\r\nHeight=88\r\nScale=1.0\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %b %d\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=8\r\nW=172\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=34\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=192\r\nY=20\r\nW=66\r\nH=22\r\nText=%MeasureBat%%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=20\r\nY=56\r\nW=238\r\nH=20\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n"
+                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_MEDIUM}\r\nScale={sc_str}\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %b %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=10\r\nW=176\r\nH=50\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=36\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=196\r\nY=24\r\nW=66\r\nH=22\r\nText=%MeasureBat%%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=20\r\nY=64\r\nW=242\r\nH=20\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=20\r\nY=88\r\nW=242\r\nH=16\r\nText=Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n"
             )
         }
-        // Large (L): Elaborate card with Seconds + full Date & Year + Battery & Uptime
+        // Large (1x4): 280 x 244 (= 2 * Medium + 12px gap) tall editorial clock
         WidgetSize::Large => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=316\r\nHeight=126\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M:%S\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTag]\r\nMeter=String\r\nX=18\r\nY=10\r\nW=140\r\nH=14\r\nText=LOCAL TIME\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=162\r\nY=10\r\nW=136\r\nH=14\r\nText=UP %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=28\r\nW=280\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=33\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=18\r\nY=78\r\nW=280\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=18\r\nY=100\r\nW=280\r\nH=16\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M:%S\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A\r\n\r\n[MeasureYear]\r\nMeasure=Time\r\nFormat=%B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTag]\r\nMeter=String\r\nX=18\r\nY=16\r\nW=120\r\nH=16\r\nText=LOCAL TIME\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=146\r\nY=16\r\nW=116\r\nH=16\r\nText=BAT %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=14\r\nY=56\r\nW=252\r\nH=58\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=36\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=16\r\nY=124\r\nW=248\r\nH=24\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=14\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterDateSub]\r\nMeter=String\r\nX=16\r\nY=150\r\nW=248\r\nH=20\r\nText=%MeasureYear%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=16\r\nY=206\r\nW=248\r\nH=18\r\nText=System Uptime  •  %MeasureUptime%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n"
         ),
-        // Extra Large (XL): Hero centerpiece display clock + full Date & Year + telemetry footer
+        // Extra Large (2x3): 572 x 180 (= 2 cols wide, Medium + Small tall) hero centerpiece
         WidgetSize::ExtraLarge => {
             let (card_bg, card_bd, card_bw, card_rad) = if borderless {
                 ("0,0,0,0", "0,0,0,0", 0, "0")
@@ -1161,13 +1175,13 @@ fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -
                 (bg, bd, 1, rad)
             };
             format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=376\r\nHeight=152\r\nScale=1.0\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=0\r\nY=10\r\nW=376\r\nH=74\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=54\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=0\r\nY=88\r\nW=376\r\nH=22\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=12\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=0\r\nY=116\r\nW=376\r\nH=18\r\nText=Battery %MeasureBat%%   •   Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n"
+                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_W_XL}\r\nHeight={BENTO_H_XL}\r\nScale={sc_str}\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=0\r\nY=12\r\nW={BENTO_W_XL}\r\nH=92\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=66\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=0\r\nY=108\r\nW={BENTO_W_XL}\r\nH=26\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=14\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=0\r\nY=142\r\nW={BENTO_W_XL}\r\nH=20\r\nText=Battery %MeasureBat%%   •   Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n"
             )
         }
     }
 }
 
-fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, scale: f32) -> String {
     let f = look.font_face;
     let tc = look.text_color;
     let sc = look.subtext_color;
@@ -1180,24 +1194,29 @@ fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -
     let btn_hover = if light { "38,36,34,46" } else { "255,255,255,48" };
     let play_icon = if light { "255,250,242,255" } else { "10,14,24,255" };
     let wave_bg = if light { "38,36,34,16" } else { "255,255,255,12" };
+    let sc_str = format!("{:.2}", scale.clamp(0.75, 2.0));
 
     match size {
-        // Small (S): 1-line condensed floating pill
-        WidgetSize::Small => build_micro_media_pill(look, x, y, 292, 46, true),
-        // Medium (M): Balanced cover art + title/artist + Prev/Play/Next
-        WidgetSize::Medium => build_sleek_media_card(look, x, y, 280, true),
-        // Large (L): Elaborate tall vertical album-art cassette deck + live audio wave
-        WidgetSize::Large => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=240\r\nHeight=324\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=140\r\nY=10\r\nW=84\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=20\r\nY=30\r\nW=200\r\nH=166\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=14\r\nY=204\r\nW=212\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=14\r\nY=224\r\nW=212\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=244\r\nW=204\r\nH=30\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=38\r\nY=282\r\nW=48\r\nH=30\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=94\r\nY=282\r\nW=52\r\nH=30\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=154\r\nY=282\r\nW=48\r\nH=30\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+        // Small (1x1): 280 x 52 condensed 1-line floating pill
+        WidgetSize::Small => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_SMALL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius=24\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=10\r\nY=10\r\nW=32\r\nH=32\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=16\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=50\r\nY=9\r\nW=180\r\nH=18\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=50\r\nY=28\r\nW=180\r\nH=14\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=238\r\nY=10\r\nW=32\r\nH=32\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=16\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
         ),
-        // Extra Large (XL): Wide Studio EQ Deck with full BASS|VOICE|OTHERS spectrum
+        // Medium (1x2): 280 x 116 balanced cover card
+        WidgetSize::Medium => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_MEDIUM}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=14\r\nY=14\r\nW=66\r\nH=66\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=90\r\nY=14\r\nW=176\r\nH=14\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=90\r\nY=30\r\nW=176\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=90\r\nY=52\r\nW=176\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=90\r\nY=78\r\nW=50\r\nH=26\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=146\r\nY=78\r\nW=64\r\nH=26\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=8\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=216\r\nY=78\r\nW=50\r\nH=26\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+        ),
+        // Large (1x4): 280 x 244 tall album-art cassette deck + live audio wave
+        WidgetSize::Large => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=150\r\nY=10\r\nW=114\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=74\r\nY=30\r\nW=132\r\nH=96\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=132\r\nW=248\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=16\r\nY=152\r\nW=248\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=172\r\nW=244\r\nH=28\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=26\r\nY=206\r\nW=68\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=102\r\nY=206\r\nW=76\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=186\r\nY=206\r\nW=68\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+        ),
+        // Extra Large (2x3): 572 x 180 wide 2-column Studio EQ deck
         WidgetSize::ExtraLarge => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=340\r\nHeight=176\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=14\r\nY=14\r\nW=68\r\nH=68\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=92\r\nY=14\r\nW=140\r\nH=14\r\nText=NOW PLAYING\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=236\r\nY=14\r\nW=90\r\nH=14\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=92\r\nY=32\r\nW=234\r\nH=22\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=12\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=92\r\nY=56\r\nW=234\r\nH=18\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=14\r\nY=90\r\nW=312\r\nH=42\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=1\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=14\r\nY=138\r\nW=96\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=118\r\nY=138\r\nW=104\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=8\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=230\r\nY=138\r\nW=96\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_W_XL}\r\nHeight={BENTO_H_XL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=16\r\nY=16\r\nW=148\r\nH=148\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=180\r\nY=16\r\nW=200\r\nH=14\r\nText=NOW PLAYING\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=440\r\nY=16\r\nW=114\r\nH=14\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=180\r\nY=34\r\nW=374\r\nH=24\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=14\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=180\r\nY=58\r\nW=374\r\nH=18\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=10\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=180\r\nY=82\r\nW=374\r\nH=46\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=1\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=180\r\nY=136\r\nW=116\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=9\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=306\r\nY=136\r\nW=122\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=9\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=438\r\nY=136\r\nW=116\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=9\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
         ),
     }
 }
 
-fn build_system_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+fn build_system_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, scale: f32) -> String {
     let f = look.font_face;
     let tc = look.text_color;
     let sc = look.subtext_color;
@@ -1210,24 +1229,29 @@ fn build_system_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) 
     } else {
         "255,255,255,22"
     };
+    let sc_str = format!("{:.2}", scale.clamp(0.75, 2.0));
 
     match size {
-        // Small (S): 1-line condensed pill (CPU • RAM • Net)
+        // Small (1x1): 280 x 52 condensed 1-line pill
         WidgetSize::Small => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=284\r\nHeight=44\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=16\r\nY=13\r\nW=78\r\nH=18\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=98\r\nY=13\r\nW=78\r\nH=18\r\nText=RAM %MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=180\r\nY=13\r\nW=88\r\nH=18\r\nText=↓ %MeasureNetIn%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_SMALL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius=24\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=16\r\nY=17\r\nW=78\r\nH=18\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=98\r\nY=17\r\nW=80\r\nH=18\r\nText=RAM %MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=180\r\nY=17\r\nW=84\r\nH=18\r\nText=↓ %MeasureNetIn%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
         ),
-        // Medium (M): Balanced bars + Wi-Fi
-        WidgetSize::Medium => build_compact_system(look, x, y, 276, true),
-        // Large (L): Elaborate live CPU Graph HUD + RAM bar + Net
-        WidgetSize::Large => build_hud_system(look, x, y, 288, true),
-        // Extra Large (XL): Full Command Monitor (Graph + RAM + Net + Battery + Uptime)
+        // Medium (1x2): 280 x 116 balanced bars + Wi-Fi
+        WidgetSize::Medium => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_MEDIUM}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=8\r\nW=120\r\nH=15\r\nText=SYSTEM\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterCpuLabel]\r\nMeter=String\r\nX=16\r\nY=26\r\nW=60\r\nH=16\r\nText=CPU\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=196\r\nY=26\r\nW=68\r\nH=16\r\nText=%MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuBar]\r\nMeter=Bar\r\nMeasureName=MeasureCpu\r\nX=16\r\nY=44\r\nW=248\r\nH=5\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=3\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=16\r\nY=56\r\nW=60\r\nH=16\r\nText=RAM\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=196\r\nY=56\r\nW=68\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=16\r\nY=74\r\nW=248\r\nH=5\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=3\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=16\r\nY=90\r\nW=248\r\nH=16\r\nText=%MeasureNetName%  ↓ %MeasureNetIn%  ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n"
+        ),
+        // Large (1x4): 280 x 244 tall live CPU Graph HUD + RAM + Net + Battery + Uptime
+        WidgetSize::Large => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=12\r\nW=160\r\nH=16\r\nText=SYSTEM TELEMETRY\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=184\r\nY=12\r\nW=80\r\nH=16\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuGraph]\r\nMeter=Graph\r\nMeasureName=MeasureCpu\r\nX=16\r\nY=34\r\nW=248\r\nH=72\r\nLineColor={ac}\r\nFillColor={bar_bg}\r\nBackColor={bar_bg}\r\nLineWidth=1.8\r\nHistorySize=48\r\nAutoScale=0\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=16\r\nY=116\r\nW=100\r\nH=16\r\nText=MEMORY\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=184\r\nY=116\r\nW=80\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=16\r\nY=136\r\nW=248\r\nH=7\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=3\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=16\r\nY=158\r\nW=248\r\nH=18\r\nText=%MeasureNetName%  ↓ %MeasureNetIn%  ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={tc}\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=16\r\nY=186\r\nW=120\r\nH=16\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=140\r\nY=186\r\nW=124\r\nH=16\r\nText=UP %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=16\r\nY=214\r\nW=248\r\nH=14\r\nText=STATUS // ONLINE\r\nFontFace={f}\r\nFontSize=7.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n"
+        ),
+        // Extra Large (2x3): 572 x 180 wide 2-column Command Monitor
         WidgetSize::ExtraLarge => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=336\r\nHeight=208\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=180\r\nH=16\r\nText=SYSTEM TELEMETRY\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=232\r\nY=10\r\nW=88\r\nH=16\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuGraph]\r\nMeter=Graph\r\nMeasureName=MeasureCpu\r\nX=16\r\nY=32\r\nW=304\r\nH=58\r\nLineColor={ac}\r\nFillColor={bar_bg}\r\nBackColor={bar_bg}\r\nLineWidth=1.8\r\nHistorySize=56\r\nAutoScale=0\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=16\r\nY=98\r\nW=100\r\nH=16\r\nText=MEMORY\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=232\r\nY=98\r\nW=88\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=16\r\nY=118\r\nW=304\r\nH=7\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=3\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=16\r\nY=138\r\nW=304\r\nH=18\r\nText=%MeasureNetName%   ↓ %MeasureNetIn%   ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={tc}\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=16\r\nY=162\r\nW=148\r\nH=16\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=168\r\nY=162\r\nW=152\r\nH=16\r\nText=Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_W_XL}\r\nHeight={BENTO_H_XL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=18\r\nY=14\r\nW=180\r\nH=16\r\nText=SYSTEM COMMAND\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=206\r\nY=14\r\nW=86\r\nH=16\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuGraph]\r\nMeter=Graph\r\nMeasureName=MeasureCpu\r\nX=18\r\nY=38\r\nW=274\r\nH=124\r\nLineColor={ac}\r\nFillColor={bar_bg}\r\nBackColor={bar_bg}\r\nLineWidth=2.0\r\nHistorySize=60\r\nAutoScale=0\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=312\r\nY=38\r\nW=120\r\nH=18\r\nText=MEMORY\r\nFontFace={f}\r\nFontSize=9.5\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=464\r\nY=38\r\nW=90\r\nH=18\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=312\r\nY=62\r\nW=242\r\nH=8\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=4\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=312\r\nY=88\r\nW=242\r\nH=20\r\nText=%MeasureNetName%  ↓ %MeasureNetIn%  ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={tc}\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=312\r\nY=120\r\nW=120\r\nH=18\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=434\r\nY=120\r\nW=120\r\nH=18\r\nText=UP %MeasureUptime%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=312\r\nY=146\r\nW=242\r\nH=14\r\nText=STATUS // ONLINE\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\n"
         ),
     }
 }
 
-fn build_devices_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+fn build_devices_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, scale: f32) -> String {
     let f = look.font_face;
     let tc = look.text_color;
     let sc = look.subtext_color;
@@ -1240,42 +1264,45 @@ fn build_devices_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32)
     } else {
         "255,255,255,34"
     };
+    let sc_str = format!("{:.2}", scale.clamp(0.75, 2.0));
 
     match size {
-        // Small (S): Condensed 2-device compact pill
+        // Small (1x1): 280 x 52 condensed 3-device mini pill
         WidgetSize::Small => format!(
-            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=208\r\nHeight=74\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=10\r\nY=6\r\nW=188\r\nH=62\r\nCols=2\r\nMaxDevices=2\r\nRingWidth=3.0\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_SMALL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius=24\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=4\r\nW=256\r\nH=44\r\nCols=3\r\nMaxDevices=3\r\nRingWidth=2.4\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
         ),
-        // Medium (M): Classic 3-dial card
-        WidgetSize::Medium => build_devices_card(look, x, y, 280, true),
-        // Large (L): Expanded 4-dial dock
+        // Medium (1x2): 280 x 116 classic 3-dial card
+        WidgetSize::Medium => format!(
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_MEDIUM}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=248\r\nH=16\r\nText=Connected Devices\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=30\r\nW=256\r\nH=80\r\nCols=3\r\nMaxDevices=3\r\nRingWidth=3.5\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+        ),
+        // Large (1x4): 280 x 244 tall 2x2 (4 large dials) battery tower
         WidgetSize::Large => format!(
-            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=332\r\nHeight=126\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=300\r\nH=16\r\nText=Connected Devices\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=32\r\nW=308\r\nH=84\r\nCols=4\r\nMaxDevices=4\r\nRingWidth=3.8\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=12\r\nW=248\r\nH=18\r\nText=Connected Devices\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=36\r\nW=256\r\nH=196\r\nCols=2\r\nMaxDevices=4\r\nRingWidth=4.2\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
         ),
-        // Extra Large (XL): 6-device 2-row battery hub
+        // Extra Large (2x3): 572 x 180 wide 2-column 6-device horizontal hub
         WidgetSize::ExtraLarge => format!(
-            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=332\r\nHeight=206\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=12\r\nW=300\r\nH=18\r\nText=Connected Devices Hub\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=36\r\nW=308\r\nH=160\r\nCols=3\r\nMaxDevices=6\r\nRingWidth=4.0\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_W_XL}\r\nHeight={BENTO_H_XL}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=18\r\nY=14\r\nW=536\r\nH=18\r\nText=Connected Devices Hub\r\nFontFace={f}\r\nFontSize=10.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=16\r\nY=40\r\nW=540\r\nH=128\r\nCols=6\r\nMaxDevices=6\r\nRingWidth=4.0\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
         ),
     }
 }
 
-/// Build the bespoke `.ini` text for a single `WidgetVariant` using a true form-factor layout
-/// for `Small` (condensed 1-line pill), `Medium` (balanced card), `Large` (elaborate detailed
-/// card), or `ExtraLarge` (hero/full-detail centerpiece) in ANY aesthetic style.
+/// Build the bespoke `.ini` text for a single `WidgetVariant` using strict Bento Grid form-factor
+/// dimensions (`280×52`, `280×116`, `280×244`, `572×180`) and the global display `scale`.
 pub fn build_widget_variant_ini(
     variant: &WidgetVariant,
     size: WidgetSize,
     x: i32,
     y: i32,
+    global_scale: f32,
     palette: Option<&WallpaperPalette>,
 ) -> Option<(&'static str, String)> {
     let skin_name = variant.category.skin_name()?;
     let look = DESKTOP_LOOKS.iter().find(|l| l.id == variant.look_id)?;
     let raw = match variant.category {
-        WidgetCategory::Clock => build_clock_sized_ini(look, size, x, y),
-        WidgetCategory::Media => build_media_sized_ini(look, size, x, y),
-        WidgetCategory::System => build_system_sized_ini(look, size, x, y),
-        WidgetCategory::Devices => build_devices_sized_ini(look, size, x, y),
+        WidgetCategory::Clock => build_clock_sized_ini(look, size, x, y, global_scale),
+        WidgetCategory::Media => build_media_sized_ini(look, size, x, y, global_scale),
+        WidgetCategory::System => build_system_sized_ini(look, size, x, y, global_scale),
+        WidgetCategory::Devices => build_devices_sized_ini(look, size, x, y, global_scale),
         WidgetCategory::All => return None,
     };
     let final_ini = if let Some(pal) = palette {
@@ -1299,7 +1326,7 @@ pub fn render_widget_variant_preview(
     use crate::media::MediaState;
     use crate::metrics::MeasureSample;
 
-    let (skin_name, ini) = build_widget_variant_ini(variant, size, 0, 0, palette)?;
+    let (skin_name, ini) = build_widget_variant_ini(variant, size, 0, 0, 1.0, palette)?;
     let skin = crate::ini::parse_skin_ini(skin_name, Path::new("preview.ini"), &ini);
     let w = skin.width.max(1);
     let h = skin.height.max(1);
@@ -2146,17 +2173,30 @@ mod tests {
     #[test]
     fn all_widget_variants_parse_cleanly_at_all_sizes() {
         assert_eq!(WIDGET_VARIANTS.len(), 28);
+        let expected = [
+            (WidgetSize::Small, BENTO_COL_W, BENTO_H_SMALL),
+            (WidgetSize::Medium, BENTO_COL_W, BENTO_H_MEDIUM),
+            (WidgetSize::Large, BENTO_COL_W, BENTO_H_LARGE),
+            (WidgetSize::ExtraLarge, BENTO_W_XL, BENTO_H_XL),
+        ];
+        // Verify A4->A3->A2 Bento stacking identities
+        assert_eq!(BENTO_H_SMALL * 2 + BENTO_GAP, BENTO_H_MEDIUM);
+        assert_eq!(BENTO_H_MEDIUM * 2 + BENTO_GAP, BENTO_H_LARGE);
+        assert_eq!(BENTO_COL_W * 2 + BENTO_GAP, BENTO_W_XL);
+        assert_eq!(BENTO_H_MEDIUM + BENTO_GAP + BENTO_H_SMALL, BENTO_H_XL);
+
         for v in WIDGET_VARIANTS {
-            let mut heights = Vec::new();
-            for sz in WidgetSize::ALL {
+            for (sz, exp_w, exp_h) in expected {
                 let (skin_name, ini) =
-                    build_widget_variant_ini(v, sz, 1200, 700, None).expect("variant ini");
+                    build_widget_variant_ini(v, sz, 1200, 700, 1.25, None).expect("variant ini");
                 let parsed = crate::ini::parse_skin_ini(skin_name, Path::new("v.ini"), &ini);
                 assert!(parsed.enabled, "{} {:?} should be enabled", v.id, sz);
                 assert_eq!(parsed.x, 1200);
                 assert_eq!(parsed.y, 700);
+                assert_eq!(parsed.width, exp_w, "{} {:?} width mismatch", v.id, sz);
+                assert_eq!(parsed.height, exp_h, "{} {:?} height mismatch", v.id, sz);
+                assert!((parsed.scale - 1.25).abs() < 0.01);
                 assert!(!parsed.meters.is_empty(), "{} {:?} has no meters", v.id, sz);
-                heights.push(parsed.height);
                 for (mi, m) in parsed.meters.iter().enumerate() {
                     assert!(
                         m.x < parsed.width as f32 && m.y < parsed.height as f32,
@@ -2170,19 +2210,13 @@ mod tests {
                     );
                 }
             }
-            assert!(
-                heights[0] < heights[1] && heights[1] < heights[2],
-                "{} form factors should grow from Small -> Medium -> Large: {:?}",
-                v.id,
-                heights
-            );
         }
     }
 
     #[test]
     fn per_element_widget_color_slots_update_independently() {
         let v = WIDGET_VARIANTS.iter().find(|v| v.id == "clock-cozy").unwrap();
-        let (_, ini) = build_widget_variant_ini(v, WidgetSize::Medium, 10, 20, None).unwrap();
+        let (_, ini) = build_widget_variant_ini(v, WidgetSize::Medium, 10, 20, 1.0, None).unwrap();
         let ini2 = apply_widget_color_slot_to_ini(&ini, WidgetColorSlot::Primary, [255, 80, 40, 255]);
         let ini3 = apply_widget_color_slot_to_ini(&ini2, WidgetColorSlot::Secondary, [40, 200, 255, 220]);
         let ini4 = apply_widget_color_slot_to_ini(&ini3, WidgetColorSlot::Background, [12, 16, 28, 180]);
