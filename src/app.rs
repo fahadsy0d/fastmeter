@@ -14,10 +14,11 @@ use crate::ini::{load_skins_from_dir, update_widget_keys_in_ini};
 use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
-use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
+use crate::skin::{ButtonAction, Color, MeasureKind, MeterKind, PositionMode, SkinConfig};
 use crate::styles::{
-    apply_palette_to_ini, build_look_skins, build_widget_variant_ini, extract_wallpaper_palette,
-    pick_wallpaper_file, render_shader_thumb, render_widget_variant_preview, StyleTag, ThumbCache,
+    apply_custom_color_to_ini, apply_palette_to_ini, build_look_skins, build_widget_variant_ini,
+    extract_wallpaper_palette, is_builtin_shader, pick_wallpaper_file, render_color_wheel_thumb,
+    render_shader_thumb, render_widget_variant_preview, sample_color_wheel, StyleTag, ThumbCache,
     ThumbImage, WallpaperPalette, WidgetCategory, WidgetSize, DESKTOP_LOOKS, WIDGET_VARIANTS,
 };
 use crate::updater::{UpdateController, UpdateStatus};
@@ -121,6 +122,9 @@ pub struct AppState {
     pub widget_tag: StyleTag,
     pub active_variants: HashMap<String, String>,
     pub widget_previews: HashMap<String, Arc<ThumbImage>>,
+    pub color_wheel_thumb: Option<Arc<ThumbImage>>,
+    pub selected_widget_color: Color,
+    pub eyedropper_active: bool,
     pub match_wallpaper_colors: bool,
     pub widgets: Vec<Box<WidgetInstance>>,
     pub sampler: SystemSampler,
@@ -182,6 +186,9 @@ impl AppState {
             widget_tag: StyleTag::All,
             active_variants: HashMap::new(),
             widget_previews: HashMap::new(),
+            color_wheel_thumb: None,
+            selected_widget_color: Color::from_rgba(125, 211, 252, 255),
+            eyedropper_active: false,
             match_wallpaper_colors: false,
             widgets: Vec::new(),
             sampler: SystemSampler::new(0.0),
@@ -1431,6 +1438,7 @@ impl AppState {
             drag_offset: POINT::default(),
             tracking_leave: false,
             clip_y: None,
+            color_wheel_rect: None,
         });
 
         self.thumb_cache.ensure_for_files(
@@ -1449,8 +1457,10 @@ impl AppState {
     }
 
     pub fn close_control_center(&mut self) {
+        self.eyedropper_active = false;
         if let Some(cc) = self.control_center.take() {
             unsafe {
+                ReleaseCapture();
                 SetWindowLongPtrW(cc.hwnd, GWLP_USERDATA, 0);
                 DestroyWindow(cc.hwnd);
             }
@@ -1506,6 +1516,9 @@ impl AppState {
                 }
             }
         }
+        if self.color_wheel_thumb.is_none() {
+            self.color_wheel_thumb = Some(Arc::new(render_color_wheel_thumb(136)));
+        }
         let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
         let update_status = self.updater.snapshot();
 
@@ -1551,6 +1564,9 @@ impl AppState {
             widget_tag: self.widget_tag,
             active_variants: &self.active_variants,
             widget_previews: &self.widget_previews,
+            color_wheel: self.color_wheel_thumb.as_ref(),
+            selected_widget_color: self.selected_widget_color,
+            eyedropper_active: self.eyedropper_active,
             match_wallpaper_colors: self.match_wallpaper_colors,
             logon_task_enabled: self.cached_logon_task,
             reg_startup_enabled: self.cached_reg_autostart,
@@ -1674,6 +1690,24 @@ impl AppState {
                     wp.sync_config();
                 }
             }
+            CcAction::DeleteActiveWallpaper => {
+                if let Some(ref mut wp) = self.wallpaper {
+                    let active = wp.config.active.clone();
+                    if !active.is_empty() && !is_builtin_shader(&active) {
+                        let target_path = self.wallpapers_dir.join(&active);
+                        // Switch away first so file handle is released before removal
+                        let fallback = self
+                            .wallpaper_files
+                            .iter()
+                            .find(|f| !f.eq_ignore_ascii_case(&active))
+                            .cloned()
+                            .unwrap_or_else(|| "SilkMesh.hlsl".to_string());
+                        wp.set_active(&fallback);
+                        let _ = std::fs::remove_file(&target_path);
+                        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    }
+                }
+            }
             CcAction::OpenWallpapersDir => open_folder_in_explorer(&self.wallpapers_dir),
             CcAction::SelectWallpaper(name) => {
                 if let Some(ref mut wp) = self.wallpaper {
@@ -1749,8 +1783,40 @@ impl AppState {
                         }
                         self.active_variants
                             .insert(skin_name.to_string(), variant.id.to_string());
+                        if self.widget_category == WidgetCategory::All {
+                            self.widget_category = variant.category;
+                        }
                         self.active_look = None;
                         self.reload_skins(false);
+                    }
+                }
+            }
+            CcAction::PickWidgetColorWheel(r, g, b) => {
+                self.selected_widget_color = Color::from_rgba(r, g, b, 255);
+                self.match_wallpaper_colors = false;
+                let target_skin = self.widget_category.skin_name().unwrap_or("Clock");
+                if let Some(skin) = self
+                    .all_skins
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(target_skin))
+                {
+                    if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                        let updated = apply_custom_color_to_ini(&raw, r, g, b);
+                        let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                        self.reload_skins(false);
+                    }
+                }
+            }
+            CcAction::StartEyedropper => {
+                if let Some(ref cc) = self.control_center {
+                    self.eyedropper_active = !self.eyedropper_active;
+                    if self.eyedropper_active {
+                        unsafe {
+                            SetCapture(cc.hwnd);
+                            SetCursor(LoadCursorW(0, IDC_CROSS as *const u16));
+                        }
+                    } else {
+                        unsafe { ReleaseCapture() };
                     }
                 }
             }
@@ -1764,11 +1830,6 @@ impl AppState {
             CcAction::ToggleLockAll => self.global_locked = !self.global_locked,
             CcAction::CycleGridSnap => self.cycle_grid_snap(),
             CcAction::AutoAlignWidgets => self.auto_align_widgets(),
-            CcAction::ReloadSkins => {
-                self.reload_skins(false);
-                self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
-            }
-            CcAction::OpenSkinsDir => open_folder_in_explorer(&self.skins_dir),
             CcAction::ToggleSkinEnabled(idx) => {
                 if let Some(skin) = self.all_skins.get(idx) {
                     let new_val = if skin.enabled { "0" } else { "1" };
@@ -2216,7 +2277,9 @@ unsafe extern "system" fn widget_wnd_proc(
                 }
                 return 0;
             }
-            let can_drag = app.widgets[widget_idx].skin.draggable && !app.global_locked;
+            let can_drag = app.widgets[widget_idx].skin.draggable
+                && !app.global_locked
+                && app.control_center.is_none();
             if can_drag {
                 let mut pt = POINT::default();
                 unsafe {
@@ -2463,14 +2526,19 @@ unsafe extern "system" fn cc_wnd_proc(
 
     match msg {
         WM_SETCURSOR => {
-            let hovered = unsafe {
-                (*app_ptr)
-                    .control_center
-                    .as_ref()
-                    .and_then(|cc| cc.hovered_idx)
-                    .is_some()
+            let app = unsafe { &*app_ptr };
+            let cur_id = if app.eyedropper_active {
+                IDC_CROSS
+            } else if app
+                .control_center
+                .as_ref()
+                .and_then(|cc| cc.hovered_idx)
+                .is_some()
+            {
+                IDC_HAND
+            } else {
+                IDC_ARROW
             };
-            let cur_id = if hovered { IDC_HAND } else { IDC_ARROW };
             unsafe {
                 SetCursor(LoadCursorW(0, cur_id as *const u16));
             }
@@ -2538,8 +2606,48 @@ unsafe extern "system" fn cc_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let app = unsafe { &mut *app_ptr };
+            // Eyedropper mode: sample the exact screen pixel under the cursor anywhere on desktop
+            if app.eyedropper_active {
+                app.eyedropper_active = false;
+                let mut pt = POINT::default();
+                unsafe {
+                    GetCursorPos(&mut pt);
+                    ReleaseCapture();
+                    let hdc = GetDC(0);
+                    if hdc != 0 {
+                        let px = GetPixel(hdc, pt.x, pt.y);
+                        ReleaseDC(0, hdc);
+                        if px != 0xFFFF_FFFF {
+                            let r = (px & 0xFF) as u8;
+                            let g = ((px >> 8) & 0xFF) as u8;
+                            let b = ((px >> 16) & 0xFF) as u8;
+                            app.handle_cc_action(CcAction::PickWidgetColorWheel(r, g, b));
+                            return 0;
+                        }
+                    }
+                }
+                app.repaint_control_center();
+                return 0;
+            }
             let cx = (lparam & 0xFFFF) as i16 as i32;
             let cy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            // Check HSV Color Wheel hit first
+            let wheel_color = app.control_center.as_ref().and_then(|cc| {
+                let (wx, wy, ww, wh) = cc.color_wheel_rect?;
+                let lx = (cx as f32) / cc.dpi_scale.max(0.5);
+                let ly = (cy as f32) / cc.dpi_scale.max(0.5);
+                if lx >= wx && lx <= wx + ww && ly >= wy && ly <= wy + wh {
+                    let nx = ((lx - wx) / (ww * 0.5)) - 1.0;
+                    let ny = ((ly - wy) / (wh * 0.5)) - 1.0;
+                    sample_color_wheel(nx, ny)
+                } else {
+                    None
+                }
+            });
+            if let Some((r, g, b)) = wheel_color {
+                app.handle_cc_action(CcAction::PickWidgetColorWheel(r, g, b));
+                return 0;
+            }
             let hit = app
                 .control_center
                 .as_ref()

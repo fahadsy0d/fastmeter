@@ -354,43 +354,36 @@ impl GridOverlay {
             let s = self.dpi_scale;
             let margin = (16.0 * s).round();
 
-            // Subtle alignment grid lines when grid is enabled and Alt isn't held
+            // Soft dot-matrix alignment grid when snap is enabled and Alt isn't held
             if grid_px > 0 && !bypass_alt {
-                let step = ((grid_px as f32) * s).round().max(4.0);
+                let step = ((grid_px as f32) * s).round().max(12.0);
                 if let (Some(minor_b), Some(major_b)) = (
-                    cache.get_brush(Color::from_rgba(255, 255, 255, 11)),
-                    cache.get_brush(Color::from_rgba(255, 255, 255, 24)),
+                    cache.get_brush(Color::from_rgba(255, 255, 255, 36)),
+                    cache.get_brush(Color::from_rgba(125, 211, 252, 88)),
                 ) {
-                    let mut col = 0i32;
-                    let mut gx = margin;
-                    while gx < w - margin * 0.5 {
-                        let b = if col % 4 == 0 { major_b } else { minor_b };
-                        unsafe { GdipFillRectangle(g.0, b, gx, 0.0, 1.0, h) };
-                        gx += step;
-                        col += 1;
-                    }
+                    let minor_d = (2.2 * s).max(2.0);
+                    let major_d = (3.8 * s).max(3.0);
                     let mut row = 0i32;
                     let mut gy = margin;
                     while gy < h - margin * 0.5 {
-                        let b = if row % 4 == 0 { major_b } else { minor_b };
-                        unsafe { GdipFillRectangle(g.0, b, 0.0, gy, w, 1.0) };
+                        let mut col = 0i32;
+                        let mut gx = margin;
+                        while gx < w - margin * 0.5 {
+                            let is_major = row % 4 == 0 && col % 4 == 0;
+                            let (b, d) = if is_major {
+                                (major_b, major_d)
+                            } else {
+                                (minor_b, minor_d)
+                            };
+                            let r = d * 0.5;
+                            unsafe { GdipFillEllipse(g.0, b, gx - r, gy - r, d, d) };
+                            gx += step;
+                            col += 1;
+                        }
                         gy += step;
                         row += 1;
                     }
                 }
-
-                // Safe desktop margin frame (16px inset)
-                draw_rounded_box(
-                    &g,
-                    margin,
-                    margin,
-                    (w - margin * 2.0).max(2.0),
-                    (h - margin * 2.0).max(2.0),
-                    10.0 * s,
-                    Color::TRANSPARENT,
-                    Color::from_rgba(56, 189, 248, 52),
-                    1.0 * s,
-                );
             }
 
             // Highlight dragged widget bounding box subtly

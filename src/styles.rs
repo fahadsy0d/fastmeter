@@ -50,16 +50,6 @@ impl WidgetCategory {
             Self::Devices => Some("Devices"),
         }
     }
-
-    pub fn badge(self) -> &'static str {
-        match self {
-            Self::All => "ALL",
-            Self::Clock => "CLOCK",
-            Self::Media => "MEDIA",
-            Self::System => "SYSTEM",
-            Self::Devices => "DEVICES",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -616,6 +606,172 @@ pub fn apply_palette_to_ini(raw_ini: &str, pal: &WallpaperPalette) -> String {
         }
     }
     out
+}
+
+/// Convert HSV (h in 0..360, s in 0..1, v in 0..1) to RGB bytes.
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let c = v * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    (
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Sample an RGB color from normalized wheel coordinates `nx, ny` in `[-1.0, 1.0]`.
+pub fn sample_color_wheel(nx: f32, ny: f32) -> Option<(u8, u8, u8)> {
+    let r = (nx * nx + ny * ny).sqrt();
+    if r > 1.02 {
+        return None;
+    }
+    let sat = r.clamp(0.0, 1.0);
+    let mut hue = ny.atan2(nx).to_degrees();
+    if hue < 0.0 {
+        hue += 360.0;
+    }
+    Some(hsv_to_rgb(hue, sat, 1.0))
+}
+
+/// Render a smooth, anti-aliased HSV Color Wheel image (`size × size` premultiplied BGRA).
+pub fn render_color_wheel_thumb(size: u32) -> ThumbImage {
+    let w = size.max(16);
+    let h = w;
+    let mut pbgra = vec![0u8; (w * h * 4) as usize];
+    let center = (w as f32) * 0.5;
+    let radius = center - 2.0;
+
+    for y in 0..h {
+        for x in 0..w {
+            let dx = (x as f32 + 0.5 - center) / radius;
+            let dy = (y as f32 + 0.5 - center) / radius;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= 1.03 {
+                let edge_alpha = ((1.03 - dist) / 0.04).clamp(0.0, 1.0);
+                let sat = dist.clamp(0.0, 1.0);
+                let mut hue = dy.atan2(dx).to_degrees();
+                if hue < 0.0 {
+                    hue += 360.0;
+                }
+                let (r, g, b) = hsv_to_rgb(hue, sat, 1.0);
+                let a = (edge_alpha * 255.0).round() as u8;
+                let af = a as f32 / 255.0;
+                let idx = ((y * w + x) * 4) as usize;
+                pbgra[idx] = (b as f32 * af).round() as u8;
+                pbgra[idx + 1] = (g as f32 * af).round() as u8;
+                pbgra[idx + 2] = (r as f32 * af).round() as u8;
+                pbgra[idx + 3] = a;
+            }
+        }
+    }
+    ThumbImage {
+        width: w,
+        height: h,
+        pbgra,
+    }
+}
+
+/// Apply a user-picked RGB color (from Color Wheel or Screen Eyedropper) to a widget's `.ini`.
+pub fn apply_custom_color_to_ini(raw_ini: &str, r: u8, g: u8, b: u8) -> String {
+    let main_rgba = format!("{r},{g},{b},255");
+    let sub_rgba = format!("{r},{g},{b},195");
+    let border_rgba = format!("{r},{g},{b},130");
+    let mut out = String::with_capacity(raw_ini.len() + 64);
+    let mut section = String::new();
+    let mut is_borderless = false;
+    for line in raw_ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].to_ascii_lowercase();
+            out.push_str(line);
+            out.push_str("\r\n");
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if section == "rainmeter" {
+                match key {
+                    "BackgroundColor" => {
+                        if val == "0,0,0,0" {
+                            is_borderless = true;
+                        }
+                        out.push_str(line);
+                    }
+                    "BorderColor" if val != "0,0,0,0" && !is_borderless => {
+                        out.push_str(&format!("BorderColor={border_rgba}"));
+                    }
+                    "TextColor" | "AccentColor" => {
+                        out.push_str(&format!("{key}={main_rgba}"));
+                    }
+                    "SubTextColor" => {
+                        out.push_str(&format!("SubTextColor={sub_rgba}"));
+                    }
+                    _ => out.push_str(line),
+                }
+            } else {
+                match key {
+                    "FontColor" => {
+                        if section.contains("time")
+                            || section.contains("title")
+                            || section.contains("val")
+                            || section.contains("tag")
+                            || section.contains("bat")
+                        {
+                            out.push_str(&format!("FontColor={main_rgba}"));
+                        } else {
+                            out.push_str(&format!("FontColor={sub_rgba}"));
+                        }
+                    }
+                    "BarColor" | "LineColor" | "BassColor" | "VoiceColor" | "TextColor" => {
+                        out.push_str(&format!("{key}={main_rgba}"));
+                    }
+                    "OthersColor" | "LabelColor" | "SubColor" => {
+                        out.push_str(&format!("{key}={sub_rgba}"));
+                    }
+                    "FillColor" | "HoverColor" if section.contains("play") => {
+                        out.push_str(&format!("{key}={main_rgba}"));
+                    }
+                    _ => out.push_str(line),
+                }
+            }
+            out.push_str("\r\n");
+        } else {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+/// Returns true if `filename` is one of the built-in bundled HLSL shaders.
+pub fn is_builtin_shader(filename: &str) -> bool {
+    matches!(
+        filename.to_ascii_lowercase().as_str(),
+        "aurora.hlsl"
+            | "cybergrid.hlsl"
+            | "nebula.hlsl"
+            | "starfield.hlsl"
+            | "zensand.hlsl"
+            | "silkmesh.hlsl"
+            | "noirgeo.hlsl"
+            | "cozyrain.hlsl"
+            | "studioslate.hlsl"
+    )
 }
 
 /// Build the bespoke `.ini` text for a single `WidgetVariant` at the chosen `size` and `(x, y)`
@@ -1561,6 +1717,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn color_wheel_samples_center_white_and_outer_hues() {
+        let w = render_color_wheel_thumb(64);
+        assert_eq!(w.width, 64);
+        assert_eq!(w.pbgra.len(), 64 * 64 * 4);
+        assert_eq!(sample_color_wheel(0.0, 0.0), Some((255, 255, 255)));
+        assert_eq!(sample_color_wheel(1.0, 0.0), Some((255, 0, 0)));
+        assert_eq!(sample_color_wheel(1.5, 0.0), None);
     }
 
     #[test]

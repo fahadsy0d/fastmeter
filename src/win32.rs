@@ -135,6 +135,7 @@ pub const DIB_RGB_COLORS: UINT = 0;
 
 // Cursors & Icons
 pub const IDC_ARROW: usize = 32512;
+pub const IDC_CROSS: usize = 32515;
 pub const IDC_HAND: usize = 32649;
 pub const IDC_SIZEALL: usize = 32646;
 pub const IDI_APPLICATION: usize = 32512;
@@ -929,6 +930,7 @@ unsafe extern "system" {
     pub fn DeleteDC(hdc: HDC) -> BOOL;
     pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     pub fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    pub fn GetPixel(hdc: HDC, x: i32, y: i32) -> DWORD;
     pub fn GetObjectW(h: HGDIOBJ, c: i32, pv: *mut c_void) -> i32;
     pub fn GetDIBits(
         hdc: HDC,
@@ -985,6 +987,14 @@ unsafe extern "system" {
     pub fn GdipFillPath(graphics: *mut c_void, brush: *mut c_void, path: *mut c_void) -> i32;
     pub fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
     pub fn GdipFillRectangle(
+        graphics: *mut c_void,
+        brush: *mut c_void,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> i32;
+    pub fn GdipFillEllipse(
         graphics: *mut c_void,
         brush: *mut c_void,
         x: f32,
