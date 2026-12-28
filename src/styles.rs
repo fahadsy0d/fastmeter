@@ -1207,7 +1207,7 @@ fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, s
         ),
         // Large (1x4): 280 x 244 tall album-art cassette deck + live audio wave
         WidgetSize::Large => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=150\r\nY=10\r\nW=114\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=74\r\nY=30\r\nW=132\r\nH=96\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=132\r\nW=248\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=16\r\nY=152\r\nW=248\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=172\r\nW=244\r\nH=28\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=26\r\nY=206\r\nW=68\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=102\r\nY=206\r\nW=76\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=186\r\nY=206\r\nW=68\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=150\r\nY=10\r\nW=114\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=18\r\nY=30\r\nW=244\r\nH=98\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=134\r\nW=248\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=16\r\nY=154\r\nW=248\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=174\r\nW=244\r\nH=26\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=18\r\nY=206\r\nW=74\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=100\r\nY=206\r\nW=80\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=188\r\nY=206\r\nW=74\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
         ),
         // Extra Large (2x3): 572 x 180 wide 2-column Studio EQ deck
         WidgetSize::ExtraLarge => format!(
@@ -1930,216 +1930,152 @@ pub fn pick_wallpaper_file(owner: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..len])))
 }
 
-/// Generate bespoke widget `.ini` skin definitions tailored to each Desktop Look's visual
-/// identity (different widget layouts, shapes, typography, and complexity — not mere recolors).
+fn disable_ini(ini: String) -> String {
+    ini.replacen("Enabled=1", "Enabled=0", 1)
+}
+
+/// Generate bespoke Bento-aligned widget `.ini` skin definitions for each Desktop Look so every
+/// Preset obeys the exact same `280px` / `572px` stackable grid with `12px` gutters.
 pub fn build_look_skins(look: &DesktopLook, work: RECT, dpi: f32) -> [(&'static str, String); 4] {
     let margin = 28i32;
-    let gap = 14i32;
     let d = dpi.max(0.5);
     let px = |logical: i32| ((logical as f32) * d).round() as i32;
+    let gap = px(BENTO_GAP);
+    let col_w = px(BENTO_COL_W);
 
     match look.id {
         "zen-minimal" => {
-            // Editorial centered borderless clock + ultra-slim floating media pill bottom-right.
-            let cw = 360;
-            let ch = 108;
-            let cx = work.left + (work.right - work.left - px(cw)) / 2;
-            let cy = work.top + 48;
-            let mw = 292;
-            let mh = 46;
-            let mx = work.right - px(mw) - margin;
-            let my = work.bottom - px(mh) - margin;
-
-            let clock = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={cx}\r\nY={cy}\r\nWidth={cw}\r\nHeight={ch}\r\nScale=1.0\r\nBackgroundColor=0,0,0,0\r\nCornerRadius=0\r\nBorderColor=0,0,0,0\r\nBorderWidth=0\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=0\r\nY=4\r\nW={cw}\r\nH=68\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=50\r\nFontWeight=Regular\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=0\r\nY=74\r\nW={cw}\r\nH=22\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=11.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Center\r\n",
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-            );
-            let media = build_micro_media_pill(look, mx, my, mw, mh, true);
-            let system = build_compact_system(look, work.left + margin, work.top + margin, 268, false);
-            let devices = build_devices_card(look, work.left + margin, work.top + 160, 268, false);
+            let cx = work.left + (work.right - work.left - px(BENTO_W_XL)) / 2;
+            let cy = work.top + 40;
+            let mx = work.right - col_w - margin;
+            let my = work.bottom - px(BENTO_H_SMALL) - margin;
+            let clock = build_clock_sized_ini(look, WidgetSize::ExtraLarge, cx, cy, 1.0);
+            let media = build_media_sized_ini(look, WidgetSize::Small, mx, my, 1.0);
+            let system = disable_ini(build_system_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin,
+                1.0,
+            ));
+            let devices = disable_ini(build_devices_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin + px(BENTO_H_MEDIUM) + gap,
+                1.0,
+            ));
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         "cozy-lofi" => {
-            // Warm cream corner clock top-left + tall vertical album-art cassette player top-right + devices bottom-right.
-            let cw = 216;
-            let ch = 96;
-            let mw = 236;
-            let mh = 324;
-            let dw = 236;
-            let dh = 114;
-            let mx = work.right - px(mw) - margin;
-            let my = work.top + margin;
-            let dx = work.right - px(dw) - margin;
-            let dy = (work.bottom - px(dh) - margin).max(my + px(mh) + gap);
-
-            let clock = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={cw}\r\nHeight={ch}\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %b %d\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=184\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=34\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=18\r\nY=56\r\nW=180\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=18\r\nY=74\r\nW=180\r\nH=15\r\nText=Battery  %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n",
-                x = work.left + margin, y = work.top + margin,
-                bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
+            let rx = work.right - col_w - margin;
+            let ry = work.top + margin;
+            let clock = build_clock_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin,
+                1.0,
             );
-            let media = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={mx}\r\nY={my}\r\nWidth={mw}\r\nHeight={mh}\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=138\r\nY=10\r\nW=82\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=20\r\nY=30\r\nW=196\r\nH=166\r\nCornerRadius=14\r\nBackColor=180,130,85,40\r\nBorderColor=180,130,85,95\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=14\r\nY=204\r\nW=208\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=14\r\nY=224\r\nW=208\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=244\r\nW=200\r\nH=30\r\nBackColor=120,86,62,22\r\nBassColor={ac}\r\nVoiceColor={sc}\r\nOthersColor={ac}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=36\r\nY=282\r\nW=48\r\nH=30\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor=120,86,62,28\r\nHoverColor=120,86,62,54\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=92\r\nY=282\r\nW=52\r\nH=30\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor=255,250,242,255\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=152\r\nY=282\r\nW=48\r\nH=30\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor=120,86,62,28\r\nHoverColor=120,86,62,54\r\nIconColor={tc}\r\nDynamicColor=1\r\n",
-                bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
+            let media = build_media_sized_ini(look, WidgetSize::Large, rx, ry, 1.0);
+            let devices = build_devices_sized_ini(
+                look,
+                WidgetSize::Medium,
+                rx,
+                ry + px(BENTO_H_LARGE) + gap,
+                1.0,
             );
-            let devices = build_devices_card(look, dx, dy, dw, true);
-            let system = build_compact_system(look, work.left + margin, work.top + 140, 216, false);
+            let system = disable_ini(build_system_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin + px(BENTO_H_MEDIUM) + gap,
+                1.0,
+            ));
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         "ambient-space" => {
-            // Right-aligned borderless sky clock + sleek dark floating pill directly beneath.
-            let cw = 280;
-            let ch = 84;
-            let cx = work.right - px(cw) - margin;
-            let cy = work.top + margin;
-            let mw = 280;
-            let mh = 46;
-            let mx = work.right - px(mw) - margin;
-            let my = cy + px(ch) + 10;
-
-            let clock = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={cx}\r\nY={cy}\r\nWidth={cw}\r\nHeight={ch}\r\nScale=1.0\r\nBackgroundColor=0,0,0,0\r\nCornerRadius=0\r\nBorderColor=0,0,0,0\r\nBorderWidth=0\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M %p\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=0\r\nY=4\r\nW={cw}\r\nH=52\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=36\r\nFontWeight=Regular\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=0\r\nY=56\r\nW={cw}\r\nH=20\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n",
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
+            let rx = work.right - col_w - margin;
+            let ry = work.top + margin;
+            let clock = build_clock_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            let media = build_media_sized_ini(
+                look,
+                WidgetSize::Small,
+                rx,
+                ry + px(BENTO_H_MEDIUM) + gap,
+                1.0,
             );
-            let media = build_micro_media_pill(look, mx, my, mw, mh, true);
-            let system = build_compact_system(look, work.left + margin, work.top + margin, 268, false);
-            let devices = build_devices_card(look, work.left + margin, work.top + 160, 268, false);
+            let system = disable_ini(build_system_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin,
+                1.0,
+            ));
+            let devices = disable_ini(build_devices_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin + px(BENTO_H_MEDIUM) + gap,
+                1.0,
+            ));
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         "stealth-noir" => {
-            // Borderless monospace clock top-left + sharp matte-black monochrome cards on right rail.
-            let rw = 272;
-            let rx = work.right - px(rw) - margin;
+            let rx = work.right - col_w - margin;
             let mut ry = work.top + margin;
-            let clock = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=280\r\nHeight=82\r\nScale=1.0\r\nBackgroundColor=0,0,0,0\r\nCornerRadius=0\r\nBorderColor=0,0,0,0\r\nBorderWidth=0\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M %p\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A  %d.%m\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=4\r\nY=4\r\nW=272\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=32\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=6\r\nY=54\r\nW=264\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10\r\nFontColor={sc}\r\nStringAlign=Left\r\n",
-                x = work.left + margin, y = work.top + margin,
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
+            let clock = build_clock_sized_ini(
+                look,
+                WidgetSize::Medium,
+                work.left + margin,
+                work.top + margin,
+                1.0,
             );
-            let system = build_compact_system(look, rx, ry, rw, true);
-            ry += px(124) + gap;
-            let media = build_sleek_media_card(look, rx, ry, rw, true);
-            ry += px(112) + gap;
-            let devices = build_devices_card(look, rx, ry, rw, true);
+            let system = build_system_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let devices = build_devices_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let media = build_media_sized_ini(look, WidgetSize::Large, rx, ry, 1.0);
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         "cyberpunk-hud" => {
-            // Full tactical cyan HUD on right rail: live CPU graph System + seconds Clock + full EQ Media + Devices.
-            let rw = 280;
-            let rx = work.right - px(rw) - margin;
+            let rx = work.right - col_w - margin;
             let mut ry = work.top + margin;
-            let system = build_hud_system(look, rx, ry, rw, true);
-            ry += px(164) + gap;
-            let clock = format!(
-                "[Rainmeter]\r\nUpdate=1000\r\nX={rx}\r\nY={ry}\r\nWidth={rw}\r\nHeight=96\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M:%S\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A  %Y-%m-%d\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTag]\r\nMeter=String\r\nX=14\r\nY=8\r\nW=140\r\nH=14\r\nText=TIME // LOCAL\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=154\r\nY=8\r\nW=112\r\nH=14\r\nText=UP %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=14\r\nY=24\r\nW=252\r\nH=42\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=29\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=14\r\nY=68\r\nW=252\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n",
-                bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-                f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-            );
-            ry += px(96) + gap;
-            let media = build_full_eq_media_card(look, rx, ry, rw, true);
-            ry += px(146) + gap;
-            let devices = build_devices_card(look, rx, ry, rw, true);
+            let system = build_system_sized_ini(look, WidgetSize::Large, rx, ry, 1.0);
+            ry += px(BENTO_H_LARGE) + gap;
+            let clock = build_clock_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let media = build_media_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let devices = build_devices_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         "clean-workspace" => {
-            // Left-edge calm productivity rail: Clock, Devices, System, Media.
-            let lw = 272;
             let lx = work.left + margin;
             let mut ly = work.top + margin;
-            let clock = build_clean_clock_card(look, lx, ly, lw);
-            ly += px(84) + gap;
-            let devices = build_devices_card(look, lx, ly, lw, true);
-            ly += px(114) + gap;
-            let system = build_compact_system(look, lx, ly, lw, true);
-            ly += px(124) + gap;
-            let media = build_sleek_media_card(look, lx, ly, lw, true);
+            let clock = build_clock_sized_ini(look, WidgetSize::Medium, lx, ly, 1.0);
+            ly += px(BENTO_H_MEDIUM) + gap;
+            let devices = build_devices_sized_ini(look, WidgetSize::Medium, lx, ly, 1.0);
+            ly += px(BENTO_H_MEDIUM) + gap;
+            let system = build_system_sized_ini(look, WidgetSize::Medium, lx, ly, 1.0);
+            ly += px(BENTO_H_MEDIUM) + gap;
+            let media = build_media_sized_ini(look, WidgetSize::Medium, lx, ly, 1.0);
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
         _ => {
-            // Frosted Glass (default): uniform 280px right-edge iOS glass stack.
-            let rw = 280;
-            let rx = work.right - px(rw) - margin;
+            // Frosted Glass (default): uniform 280px right-edge Bento stack.
+            let rx = work.right - col_w - margin;
             let mut ry = work.top + margin;
-            let clock = build_clean_clock_card(look, rx, ry, rw);
-            ry += px(84) + gap;
-            let devices = build_devices_card(look, rx, ry, rw, true);
-            ry += px(114) + gap;
-            let media = build_sleek_media_card(look, rx, ry, rw, true);
-            ry += px(112) + gap;
-            let system = build_compact_system(look, rx, ry, rw, true);
+            let clock = build_clock_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let devices = build_devices_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let media = build_media_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
+            ry += px(BENTO_H_MEDIUM) + gap;
+            let system = build_system_sized_ini(look, WidgetSize::Medium, rx, ry, 1.0);
             [("Clock", clock), ("Media", media), ("System", system), ("Devices", devices)]
         }
     }
-}
-
-fn build_clean_clock_card(look: &DesktopLook, x: i32, y: i32, w: i32) -> String {
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=84\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %b %d\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=8\r\nW=172\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=34\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX={bx}\r\nY=20\r\nW=66\r\nH=22\r\nText=%MeasureBat%%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=20\r\nY=54\r\nW={dw}\r\nH=20\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n",
-        bx = w - 84, dw = w - 36,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_micro_media_pill(look: &DesktopLook, x: i32, y: i32, w: i32, h: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight={h}\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=8\r\nY=8\r\nW=30\r\nH=30\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=15\r\nFillColor=255,255,255,28\r\nHoverColor=255,255,255,54\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=46\r\nY=7\r\nW={tw}\r\nH=17\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=46\r\nY=24\r\nW={tw}\r\nH=14\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=8\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX={nx}\r\nY=8\r\nW=30\r\nH=30\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=15\r\nFillColor=255,255,255,18\r\nHoverColor=255,255,255,44\r\nIconColor={tc}\r\nDynamicColor=0\r\n",
-        tw = w - 92, nx = w - 38,
-        bg = look.bg_color, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_sleek_media_card(look: &DesktopLook, x: i32, y: i32, w: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=112\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=14\r\nY=14\r\nW=62\r\nH=62\r\nCornerRadius=12\r\nBackColor=255,255,255,18\r\nBorderColor=255,255,255,46\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=86\r\nY=14\r\nW={tw}\r\nH=14\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=86\r\nY=30\r\nW={tw}\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=86\r\nY=50\r\nW={tw}\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=86\r\nY=74\r\nW=46\r\nH=26\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=8\r\nFillColor=255,255,255,20\r\nHoverColor=255,255,255,44\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=138\r\nY=74\r\nW=58\r\nH=26\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=8\r\nFillColor=56,189,248,215\r\nHoverColor=56,189,248,255\r\nIconColor=14,17,26,255\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=202\r\nY=74\r\nW=46\r\nH=26\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=8\r\nFillColor=255,255,255,20\r\nHoverColor=255,255,255,44\r\nIconColor={tc}\r\nDynamicColor=1\r\n",
-        tw = w - 100,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_full_eq_media_card(look: &DesktopLook, x: i32, y: i32, w: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=146\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=12\r\nY=12\r\nW=48\r\nH=48\r\nCornerRadius=4\r\nBackColor=255,255,255,14\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=68\r\nY=10\r\nW={tw}\r\nH=14\r\nText=AUDIO FREQUENCY\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=68\r\nY=24\r\nW={tw}\r\nH=18\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=68\r\nY=42\r\nW={tw}\r\nH=15\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=12\r\nY=66\r\nW={ww}\r\nH=38\r\nBackColor=255,255,255,10\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=0\r\nShowLabels=1\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=12\r\nY=110\r\nW=76\r\nH=26\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=4\r\nFillColor=34,211,238,24\r\nHoverColor=34,211,238,54\r\nIconColor={tc}\r\nDynamicColor=0\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=94\r\nY=110\r\nW=92\r\nH=26\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=4\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor=6,12,24,255\r\nDynamicColor=0\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=192\r\nY=110\r\nW=76\r\nH=26\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=4\r\nFillColor=34,211,238,24\r\nHoverColor=34,211,238,54\r\nIconColor={tc}\r\nDynamicColor=0\r\n",
-        tw = w - 80, ww = w - 24,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_compact_system(look: &DesktopLook, x: i32, y: i32, w: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=124\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=SYSTEM\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterCpuLabel]\r\nMeter=String\r\nX=16\r\nY=30\r\nW=60\r\nH=16\r\nText=CPU\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX={vx}\r\nY=30\r\nW=68\r\nH=16\r\nText=%MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuBar]\r\nMeter=Bar\r\nMeasureName=MeasureCpu\r\nX=16\r\nY=48\r\nW={bw}\r\nH=5\r\nBarColor={ac}\r\nBackColor=255,255,255,26\r\nCornerRadius=3\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=16\r\nY=60\r\nW=60\r\nH=16\r\nText=RAM\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX={vx}\r\nY=60\r\nW=68\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=16\r\nY=78\r\nW={bw}\r\nH=5\r\nBarColor={ac}\r\nBackColor=255,255,255,26\r\nCornerRadius=3\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=16\r\nY=94\r\nW={bw}\r\nH=18\r\nText=%MeasureNetName%  ↓ %MeasureNetIn%  ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n",
-        vx = w - 84, bw = w - 32,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_hud_system(look: &DesktopLook, x: i32, y: i32, w: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=164\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=14\r\nY=8\r\nW=160\r\nH=15\r\nText=SYSTEM TELEMETRY\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX={vx}\r\nY=8\r\nW=72\r\nH=15\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuGraph]\r\nMeter=Graph\r\nMeasureName=MeasureCpu\r\nX=14\r\nY=28\r\nW={bw}\r\nH=46\r\nLineColor={ac}\r\nFillColor=34,211,238,48\r\nBackColor=255,255,255,10\r\nLineWidth=1.5\r\nHistorySize=48\r\nAutoScale=0\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=14\r\nY=82\r\nW=80\r\nH=16\r\nText=MEMORY\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX={vx}\r\nY=82\r\nW=72\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=14\r\nY=100\r\nW={bw}\r\nH=6\r\nBarColor={ac}\r\nBackColor=255,255,255,20\r\nCornerRadius=2\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=14\r\nY=118\r\nW={bw}\r\nH=16\r\nText=NET  ↓ %MeasureNetIn%   ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=14\r\nY=138\r\nW={bw}\r\nH=14\r\nText=STATUS // ONLINE\r\nFontFace={f}\r\nFontSize=7.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n",
-        vx = w - 86, bw = w - 28,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
-}
-
-fn build_devices_card(look: &DesktopLook, x: i32, y: i32, w: i32, enabled: bool) -> String {
-    let en = if enabled { 1 } else { 0 };
-    format!(
-        "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth={w}\r\nHeight=114\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled={en}\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW={bw}\r\nH=16\r\nText=Connected Devices\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=30\r\nW={dw}\r\nH=78\r\nCols=3\r\nMaxDevices=3\r\nRingWidth=3.5\r\nTrackColor=255,255,255,34\r\nTextColor={tc}\r\nSubColor={sc}\r\n",
-        bw = w - 32, dw = w - 24,
-        bg = look.bg_color, rad = look.corner_radius, bd = look.border_color,
-        f = look.font_face, tc = look.text_color, sc = look.subtext_color, ac = look.accent_color
-    )
 }
 
 #[cfg(test)]
