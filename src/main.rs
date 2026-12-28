@@ -10,6 +10,7 @@ mod grid;
 mod ini;
 mod media;
 mod metrics;
+mod presets;
 mod renderer;
 mod skin;
 mod studio;

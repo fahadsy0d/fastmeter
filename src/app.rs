@@ -14,6 +14,9 @@ use crate::grid::{
 use crate::ini::{load_skins_from_dir, update_widget_keys_in_ini};
 use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
+use crate::presets::{
+    apply_user_preset, delete_user_preset, load_user_presets, save_user_preset, UserPreset,
+};
 use crate::renderer::{render_skin_with_backdrop, RenderCache};
 use crate::skin::{ButtonAction, Color, MeasureKind, MeterKind, PositionMode, SkinConfig};
 use crate::studio::{json_escape, StudioCommand, StudioServer};
@@ -52,6 +55,7 @@ const HOTKEY_TOGGLE_HIDE: i32 = 2;
 const HOTKEY_PEEK_ALT: i32 = 3;
 const HOTKEY_WP_PAUSE: i32 = 4;
 const HOTKEY_CONTROL_CENTER: i32 = 5;
+const HOTKEY_NEXT_PRESET: i32 = 6;
 
 // Menu command IDs
 const CMD_RELOAD: usize = 1001;
@@ -75,11 +79,13 @@ const CMD_CONTROL_CENTER: usize = 1026;
 const CMD_INSTALL_UPDATE: usize = 1027;
 const CMD_GRID_TOGGLE: usize = 1028;
 const CMD_AUTO_ALIGN: usize = 1029;
+const CMD_NEXT_PRESET: usize = 1030;
 const CMD_EXIT: usize = 1005;
 const CMD_WIDGET_CLICKTHROUGH: usize = 1006;
 const CMD_WIDGET_HIDE: usize = 1007;
 const CMD_SKIN_BASE: usize = 2000;
 const CMD_WP_ITEM_BASE: usize = 3000;
+const CMD_PRESET_BASE: usize = 4000;
 
 const RUN_REG_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE_NAME: &str = "FastMeter";
@@ -117,10 +123,13 @@ pub struct AppState {
     pub hinstance: HINSTANCE,
     pub skins_dir: PathBuf,
     pub wallpapers_dir: PathBuf,
+    pub presets_dir: PathBuf,
     pub all_skins: Vec<SkinConfig>,
     pub wallpaper_files: Vec<String>,
+    pub user_presets: Vec<UserPreset>,
     pub thumb_cache: ThumbCache,
     pub active_look: Option<String>,
+    pub active_user_preset: Option<String>,
     pub widget_category: WidgetCategory,
     pub widget_size: WidgetSize,
     pub widget_tag: StyleTag,
@@ -185,14 +194,22 @@ impl AppState {
         qpc_freq: i64,
     ) -> Self {
         let now_ms = unsafe { GetTickCount64() };
+        let presets_dir = skins_dir
+            .parent()
+            .unwrap_or(&skins_dir)
+            .join("presets");
+        let user_presets = load_user_presets(&presets_dir);
         Self {
             hinstance,
             skins_dir,
             wallpapers_dir,
+            presets_dir,
             all_skins: Vec::new(),
             wallpaper_files: Vec::new(),
+            user_presets,
             thumb_cache: ThumbCache::new(),
             active_look: None,
+            active_user_preset: None,
             widget_category: WidgetCategory::Clock,
             widget_size: WidgetSize::Medium,
             widget_tag: StyleTag::All,
@@ -355,6 +372,12 @@ impl AppState {
                     0x4F,
                     "Ctrl+Alt+O (Control Center)",
                 ),
+                (
+                    HOTKEY_NEXT_PRESET,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    0x4E,
+                    "Ctrl+Alt+N (Next Preset)",
+                ),
             ];
             self.hotkey_failures.clear();
             for &(id, mods, vk, label) in HOTKEYS {
@@ -432,6 +455,7 @@ impl AppState {
             UnregisterHotKey(self.tray_hwnd, HOTKEY_PEEK_ALT);
             UnregisterHotKey(self.tray_hwnd, HOTKEY_WP_PAUSE);
             UnregisterHotKey(self.tray_hwnd, HOTKEY_CONTROL_CENTER);
+            UnregisterHotKey(self.tray_hwnd, HOTKEY_NEXT_PRESET);
         }
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as DWORD,
@@ -1196,8 +1220,27 @@ impl AppState {
             menu,
             MF_STRING,
             CMD_CONTROL_CENTER,
-            "Open Control Center (Ctrl+Alt+O)",
+            "Open FastMeter Studio (Ctrl+Alt+O)",
         );
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let sub = unsafe { CreatePopupMenu() };
+            if sub != 0 {
+                for (i, p) in self.user_presets.iter().enumerate() {
+                    let checked = self.active_user_preset.as_deref() == Some(p.id.as_str());
+                    append_menu_item(
+                        sub,
+                        MF_STRING | if checked { MF_CHECKED } else { 0 },
+                        CMD_PRESET_BASE + i,
+                        &p.name,
+                    );
+                }
+                unsafe { AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null()) };
+                append_menu_item(sub, MF_STRING, CMD_NEXT_PRESET, "Next Preset (Ctrl+Alt+N)");
+                let label = to_wide("My Presets");
+                unsafe { AppendMenuW(menu, MF_POPUP, sub as usize, label.as_ptr()) };
+            }
+        }
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
         append_menu_item(
             menu,
@@ -1272,8 +1315,27 @@ impl AppState {
             menu,
             MF_STRING,
             CMD_CONTROL_CENTER,
-            "Open Control Center (Ctrl+Alt+O)",
+            "Open FastMeter Studio (Ctrl+Alt+O)",
         );
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let sub = unsafe { CreatePopupMenu() };
+            if sub != 0 {
+                for (i, p) in self.user_presets.iter().enumerate() {
+                    let checked = self.active_user_preset.as_deref() == Some(p.id.as_str());
+                    append_menu_item(
+                        sub,
+                        MF_STRING | if checked { MF_CHECKED } else { 0 },
+                        CMD_PRESET_BASE + i,
+                        &p.name,
+                    );
+                }
+                unsafe { AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null()) };
+                append_menu_item(sub, MF_STRING, CMD_NEXT_PRESET, "Next Preset (Ctrl+Alt+N)");
+                let label = to_wide("My Presets");
+                unsafe { AppendMenuW(menu, MF_POPUP, sub as usize, label.as_ptr()) };
+            }
+        }
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
         append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
         append_menu_item(
@@ -1397,6 +1459,15 @@ impl AppState {
                 }
             }
             CMD_WP_OPEN_DIR => open_folder_in_explorer(&self.wallpapers_dir),
+            CMD_NEXT_PRESET => {
+                self.cycle_next_preset();
+                self.sync_studio_state();
+            }
+            c if c >= CMD_PRESET_BASE && c < CMD_PRESET_BASE + self.user_presets.len() => {
+                let id = self.user_presets[c - CMD_PRESET_BASE].id.clone();
+                self.apply_saved_preset(&id);
+                self.sync_studio_state();
+            }
             c if c >= CMD_WP_ITEM_BASE && c < CMD_WP_ITEM_BASE + self.wallpaper_files.len() => {
                 let name = self.wallpaper_files[c - CMD_WP_ITEM_BASE].clone();
                 if let Some(ref mut wp) = self.wallpaper {
@@ -1681,6 +1752,24 @@ impl AppState {
                 json_escape(&pb),
             ));
         }
+        self.user_presets = load_user_presets(&self.presets_dir);
+        j.push_str("],\"user_presets\":[");
+        for (i, p) in self.user_presets.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            j.push_str(&format!(
+                "{{\"id\":{},\"name\":{},\"wallpaper\":{},\"wallpaper_enabled\":{},\"font_face\":{},\"accent_hex\":{},\"global_scale\":{:.2},\"widget_summary\":{}}}",
+                json_escape(&p.id),
+                json_escape(&p.name),
+                json_escape(&p.wallpaper),
+                p.wallpaper_enabled,
+                json_escape(&p.font_face),
+                json_escape(&p.accent_hex),
+                p.global_scale,
+                json_escape(&p.widget_summary),
+            ));
+        }
         j.push_str("],\"fonts\":[");
         for (i, (face, short)) in FONT_CHOICES.iter().enumerate() {
             if i > 0 {
@@ -1762,7 +1851,7 @@ impl AppState {
             .map(|s| s.corner_radius)
             .unwrap_or(14.0);
         j.push_str(&format!(
-            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{},\"active_font\":{},\"active_accent\":{},\"active_radius\":{:.0}}}}}",
+            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{},\"active_user_preset\":{},\"active_font\":{},\"active_accent\":{},\"active_radius\":{:.0}}}}}",
             self.boot_ms,
             app_mem_mb,
             self.cached_logon_task,
@@ -1772,6 +1861,7 @@ impl AppState {
             self.studio_arrange_mode,
             self.global_scale,
             json_escape(self.active_look.as_deref().unwrap_or("")),
+            json_escape(self.active_user_preset.as_deref().unwrap_or("")),
             json_escape(active_font),
             json_escape(&active_accent_hex),
             active_radius,
@@ -1933,6 +2023,63 @@ impl AppState {
                         self.handle_cc_action(CcAction::ApplyLook(idx));
                     }
                 }
+                StudioCommand::SaveUserPreset {
+                    name,
+                    wallpaper,
+                    wallpaper_enabled,
+                    match_wallpaper,
+                    overwrite_id,
+                } => {
+                    let wp_name = if wallpaper.is_empty() {
+                        self.wallpaper
+                            .as_ref()
+                            .map(|w| w.config.active.clone())
+                            .unwrap_or_default()
+                    } else {
+                        wallpaper
+                    };
+                    let pal = if match_wallpaper && !wp_name.is_empty() {
+                        self.palette_for_wallpaper(&wp_name)
+                    } else {
+                        None
+                    };
+                    if let Ok(saved) = save_user_preset(
+                        &self.presets_dir,
+                        &self.all_skins,
+                        &name,
+                        &wp_name,
+                        wallpaper_enabled,
+                        self.global_scale,
+                        pal.as_ref(),
+                        overwrite_id.as_deref(),
+                    ) {
+                        self.user_presets = load_user_presets(&self.presets_dir);
+                        self.active_user_preset = Some(saved.id.clone());
+                        self.active_look = None;
+                        if !saved.wallpaper.is_empty() {
+                            self.thumb_cache.ensure_for_files(
+                                &self.wallpapers_dir,
+                                std::slice::from_ref(&saved.wallpaper),
+                                self.tray_hwnd,
+                                WM_THUMB_READY,
+                            );
+                        }
+                    }
+                }
+                StudioCommand::ApplyUserPreset { id } => {
+                    self.apply_saved_preset(&id);
+                }
+                StudioCommand::DeleteUserPreset { id } => {
+                    if delete_user_preset(&self.presets_dir, &id).is_ok() {
+                        if self.active_user_preset.as_deref() == Some(id.as_str()) {
+                            self.active_user_preset = None;
+                        }
+                        self.user_presets = load_user_presets(&self.presets_dir);
+                    }
+                }
+                StudioCommand::CycleUserPreset => {
+                    self.cycle_next_preset();
+                }
                 StudioCommand::ApplyGlobalFont { font } => {
                     self.handle_cc_action(CcAction::ApplyFont(font));
                 }
@@ -2017,17 +2164,65 @@ impl AppState {
         }
     }
 
-    fn current_wallpaper_palette(&self) -> Option<WallpaperPalette> {
-        let active = self.wallpaper.as_ref().map(|w| w.config.active.as_str())?;
+    fn palette_for_wallpaper(&self, name: &str) -> Option<WallpaperPalette> {
         let thumbs = self.thumb_cache.snapshot();
-        if let Some(t) = thumbs.get(active) {
+        if let Some(t) = thumbs.get(name) {
             return Some(extract_wallpaper_palette(t));
         }
-        if active.to_ascii_lowercase().ends_with(".hlsl") {
-            let t = render_shader_thumb(active, 96, 60);
+        if name.to_ascii_lowercase().ends_with(".hlsl") {
+            let t = render_shader_thumb(name, 96, 60);
             return Some(extract_wallpaper_palette(&t));
         }
         None
+    }
+
+    fn current_wallpaper_palette(&self) -> Option<WallpaperPalette> {
+        let active = self.wallpaper.as_ref().map(|w| w.config.active.as_str())?;
+        self.palette_for_wallpaper(active)
+    }
+
+    pub fn apply_saved_preset(&mut self, id: &str) {
+        let Ok(preset) = apply_user_preset(&self.presets_dir, id, &self.skins_dir) else {
+            return;
+        };
+        self.global_scale = preset.global_scale;
+        self.active_user_preset = Some(preset.id.clone());
+        self.active_look = None;
+        if let Some(ref mut wp) = self.wallpaper {
+            if !preset.wallpaper.is_empty() {
+                wp.config.active = preset.wallpaper.clone();
+            }
+            wp.config.enabled = preset.wallpaper_enabled;
+            wp.sync_config();
+        }
+        self.refresh_glass_backdrop();
+        self.reload_skins(false);
+    }
+
+    pub fn cycle_next_preset(&mut self) {
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let cur_idx = self
+                .active_user_preset
+                .as_deref()
+                .and_then(|cur| self.user_presets.iter().position(|p| p.id == cur));
+            let next_idx = match cur_idx {
+                Some(i) => (i + 1) % self.user_presets.len(),
+                None => 0,
+            };
+            let next_id = self.user_presets[next_idx].id.clone();
+            self.apply_saved_preset(&next_id);
+            return;
+        }
+        let cur_look = self
+            .active_look
+            .as_deref()
+            .and_then(|cur| DESKTOP_LOOKS.iter().position(|l| l.id == cur));
+        let next_look = match cur_look {
+            Some(i) => (i + 1) % DESKTOP_LOOKS.len(),
+            None => 0,
+        };
+        self.handle_cc_action(CcAction::ApplyLook(next_look));
     }
 
     fn apply_wallpaper_palette_to_all_skins(&mut self) {
@@ -2156,6 +2351,7 @@ impl AppState {
             CcAction::ApplyLook(idx) => {
                 if let Some(look) = DESKTOP_LOOKS.get(idx) {
                     self.active_look = Some(look.id.to_string());
+                    self.active_user_preset = None;
                     let work = query_work_area_for_hwnd(self.tray_hwnd);
                     let dpi = if self.tray_hwnd != 0 {
                         let d = unsafe { GetDpiForWindow(self.tray_hwnd) };
@@ -2748,6 +2944,11 @@ unsafe extern "system" fn tray_wnd_proc(
                 },
                 HOTKEY_CONTROL_CENTER => unsafe {
                     (*app_ptr).open_or_toggle_control_center();
+                },
+                HOTKEY_NEXT_PRESET => unsafe {
+                    let app = &mut *app_ptr;
+                    app.cycle_next_preset();
+                    app.sync_studio_state();
                 },
                 _ => {}
             }

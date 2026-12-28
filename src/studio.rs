@@ -62,6 +62,20 @@ pub enum StudioCommand {
     ApplyLook {
         look_id: String,
     },
+    SaveUserPreset {
+        name: String,
+        wallpaper: String,
+        wallpaper_enabled: bool,
+        match_wallpaper: bool,
+        overwrite_id: Option<String>,
+    },
+    ApplyUserPreset {
+        id: String,
+    },
+    DeleteUserPreset {
+        id: String,
+    },
+    CycleUserPreset,
     ApplyGlobalFont {
         font: String,
     },
@@ -616,6 +630,28 @@ fn parse_studio_command(m: &HashMap<String, String>) -> Option<StudioCommand> {
         "apply_look" => Some(StudioCommand::ApplyLook {
             look_id: m.get("look_id")?.clone(),
         }),
+        "save_user_preset" => Some(StudioCommand::SaveUserPreset {
+            name: m.get("name").cloned().unwrap_or_default(),
+            wallpaper: m.get("wallpaper").cloned().unwrap_or_default(),
+            wallpaper_enabled: m
+                .get("wallpaper_enabled")
+                .map(|v| v == "true" || v == "1")
+                .unwrap_or(true),
+            match_wallpaper: m
+                .get("match_wallpaper")
+                .is_some_and(|v| v == "true" || v == "1"),
+            overwrite_id: m
+                .get("overwrite_id")
+                .filter(|s| !s.is_empty())
+                .cloned(),
+        }),
+        "apply_user_preset" => Some(StudioCommand::ApplyUserPreset {
+            id: m.get("id")?.clone(),
+        }),
+        "delete_user_preset" => Some(StudioCommand::DeleteUserPreset {
+            id: m.get("id")?.clone(),
+        }),
+        "cycle_user_preset" => Some(StudioCommand::CycleUserPreset),
         "apply_global_font" => Some(StudioCommand::ApplyGlobalFont {
             font: m.get("font")?.clone(),
         }),
@@ -682,6 +718,34 @@ mod tests {
                 assert_eq!(slot, WidgetColorSlot::Secondary);
                 assert_eq!(rgba, [120, 210, 255, 220]);
             }
+            _ => panic!("unexpected command"),
+        }
+    }
+
+    #[test]
+    fn parse_save_and_apply_user_preset_commands() {
+        let m = parse_flat_json_strings(
+            r#"{"op":"save_user_preset","name":"Dark Blade","wallpaper":"NoirGeo.hlsl","wallpaper_enabled":true,"match_wallpaper":false}"#,
+        );
+        match parse_studio_command(&m).expect("save cmd") {
+            StudioCommand::SaveUserPreset {
+                name,
+                wallpaper,
+                wallpaper_enabled,
+                match_wallpaper,
+                overwrite_id,
+            } => {
+                assert_eq!(name, "Dark Blade");
+                assert_eq!(wallpaper, "NoirGeo.hlsl");
+                assert!(wallpaper_enabled);
+                assert!(!match_wallpaper);
+                assert!(overwrite_id.is_none());
+            }
+            _ => panic!("unexpected command"),
+        }
+        let m2 = parse_flat_json_strings(r#"{"op":"apply_user_preset","id":"dark-blade"}"#);
+        match parse_studio_command(&m2).expect("apply cmd") {
+            StudioCommand::ApplyUserPreset { id } => assert_eq!(id, "dark-blade"),
             _ => panic!("unexpected command"),
         }
     }
