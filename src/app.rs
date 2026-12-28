@@ -15,11 +15,14 @@ use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, Color, MeasureKind, MeterKind, PositionMode, SkinConfig};
+use crate::studio::{json_escape, StudioCommand, StudioServer};
 use crate::styles::{
-    apply_custom_color_to_ini, apply_palette_to_ini, build_look_skins, build_widget_variant_ini,
-    extract_wallpaper_palette, is_builtin_shader, pick_wallpaper_file, render_color_wheel_thumb,
+    apply_custom_color_to_ini, apply_palette_to_ini, apply_widget_color_slot_to_ini,
+    build_look_skins, build_widget_variant_ini, extract_wallpaper_palette, is_builtin_shader,
+    pick_wallpaper_file, read_widget_colors_from_ini, render_color_wheel_thumb,
     render_shader_thumb, render_widget_variant_preview, sample_color_wheel, StyleTag, ThumbCache,
-    ThumbImage, WallpaperPalette, WidgetCategory, WidgetSize, DESKTOP_LOOKS, WIDGET_VARIANTS,
+    ThumbImage, WallpaperPalette, WidgetCategory, WidgetSize, DESKTOP_LOOKS, FONT_CHOICES,
+    WIDGET_VARIANTS,
 };
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
@@ -141,6 +144,10 @@ pub struct AppState {
     pub wp_override: Option<String>,
     pub wallpaper: Option<WallpaperManager>,
     pub control_center: Option<ControlCenterWindow>,
+    pub studio: Option<StudioServer>,
+    pub selected_widget_name: String,
+    pub studio_arrange_mode: bool,
+    pub studio_revision: u64,
     pub updater: UpdateController,
     pub last_notified_update: Option<String>,
     pub cached_logon_task: bool,
@@ -205,6 +212,10 @@ impl AppState {
             wp_override: None,
             wallpaper: None,
             control_center: None,
+            studio: None,
+            selected_widget_name: "Clock".to_string(),
+            studio_arrange_mode: false,
+            studio_revision: 0,
             updater: UpdateController::new(),
             last_notified_update: None,
             cached_logon_task: false,
@@ -1229,6 +1240,11 @@ impl AppState {
                 return;
             }
             CMD_CONTROL_CENTER => {
+                if let Some(idx) = widget_idx {
+                    if let Some(w) = self.widgets.get(idx) {
+                        self.selected_widget_name = w.skin.name.clone();
+                    }
+                }
                 self.open_control_center();
                 return;
             }
@@ -1359,6 +1375,35 @@ impl AppState {
     pub fn open_control_center(&mut self) {
         self.refresh_startup_cache();
         self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+
+        // Prefer the on-demand Edge App Mode FastMeter Studio UI (0 MB RAM when closed).
+        if self.studio.is_none() {
+            self.studio = StudioServer::start(self.tray_hwnd);
+        }
+        if self.studio.is_some() {
+            if self.widget_previews.is_empty() {
+                for v in WIDGET_VARIANTS {
+                    if let Some(img) =
+                        render_widget_variant_preview(v, None, &mut self.render_cache)
+                    {
+                        self.widget_previews.insert(v.id.to_string(), img);
+                    }
+                }
+            }
+            self.thumb_cache.ensure_for_files(
+                &self.wallpapers_dir,
+                &self.wallpaper_files,
+                self.tray_hwnd,
+                WM_THUMB_READY,
+            );
+            self.sync_studio_state();
+            if let Some(ref studio) = self.studio {
+                if studio.launch_edge_app() {
+                    return;
+                }
+            }
+        }
+
         if let Some(ref cc) = self.control_center {
             let hwnd = cc.hwnd;
             self.repaint_control_center();
@@ -1454,6 +1499,355 @@ impl AppState {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
+    }
+
+    /// Push the latest FastMeter state snapshot & thumbnails into the loopback Studio server.
+    pub fn sync_studio_state(&mut self) {
+        let Some(ref studio) = self.studio else {
+            return;
+        };
+        let wp_thumbs = self.thumb_cache.snapshot();
+        studio.sync_wp_thumbs(&wp_thumbs);
+        studio.sync_widget_thumbs(&self.widget_previews);
+
+        self.studio_revision = self.studio_revision.wrapping_add(1);
+        let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
+
+        let mut j = String::with_capacity(8192);
+        j.push_str(&format!(
+            "{{\"revision\":{},\"selected_widget\":{},\"widgets\":[",
+            self.studio_revision,
+            json_escape(&self.selected_widget_name)
+        ));
+        for (i, skin) in self.all_skins.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let raw = crate::ini::read_text_with_bom(&skin.path).unwrap_or_default();
+            let c = read_widget_colors_from_ini(&raw);
+            let act_var = self
+                .active_variants
+                .get(&skin.name)
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            j.push_str(&format!(
+                "{{\"name\":{},\"enabled\":{},\"click_through\":{},\"scale\":{:.2},\"active_variant\":{},\"colors\":{{\"primary\":[{},{},{},{}],\"secondary\":[{},{},{},{}],\"accent\":[{},{},{},{}],\"background\":[{},{},{},{}],\"border\":[{},{},{},{}],\"corner_radius\":{:.1},\"font_face\":{}}}}}",
+                json_escape(&skin.name),
+                skin.enabled,
+                skin.click_through,
+                skin.scale,
+                json_escape(act_var),
+                c.primary[0], c.primary[1], c.primary[2], c.primary[3],
+                c.secondary[0], c.secondary[1], c.secondary[2], c.secondary[3],
+                c.accent[0], c.accent[1], c.accent[2], c.accent[3],
+                c.background[0], c.background[1], c.background[2], c.background[3],
+                c.border[0], c.border[1], c.border[2], c.border[3],
+                c.corner_radius,
+                json_escape(&c.font_face),
+            ));
+        }
+        j.push_str("],\"variants\":[");
+        for (i, v) in WIDGET_VARIANTS.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let cat = v.category.skin_name().unwrap_or("Clock");
+            j.push_str(&format!(
+                "{{\"id\":{},\"category\":{},\"tag\":{},\"name\":{},\"subtitle\":{}}}",
+                json_escape(v.id),
+                json_escape(cat),
+                json_escape(v.tag.label()),
+                json_escape(v.name),
+                json_escape(v.subtitle),
+            ));
+        }
+        j.push_str("],\"looks\":[");
+        for (i, l) in DESKTOP_LOOKS.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let av = l.preview_a.argb();
+            let bv = l.preview_b.argb();
+            let pa = format!("rgb({},{},{})", (av >> 16) & 0xFF, (av >> 8) & 0xFF, av & 0xFF);
+            let pb = format!("rgb({},{},{})", (bv >> 16) & 0xFF, (bv >> 8) & 0xFF, bv & 0xFF);
+            j.push_str(&format!(
+                "{{\"id\":{},\"name\":{},\"tagline\":{},\"font_face\":{},\"preview_a\":{},\"preview_b\":{}}}",
+                json_escape(l.id),
+                json_escape(l.name),
+                json_escape(l.tagline),
+                json_escape(l.font_face),
+                json_escape(&pa),
+                json_escape(&pb),
+            ));
+        }
+        j.push_str("],\"fonts\":[");
+        for (i, (face, short)) in FONT_CHOICES.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            j.push_str(&format!(
+                "{{\"face\":{},\"short\":{}}}",
+                json_escape(face),
+                json_escape(short),
+            ));
+        }
+        let wp_enabled = self.wallpaper.as_ref().is_some_and(|w| w.config.enabled);
+        let wp_active = self
+            .wallpaper
+            .as_ref()
+            .map(|w| w.config.active.as_str())
+            .unwrap_or("");
+        let wp_paused = self.wallpaper.as_ref().is_some_and(|w| w.user_paused);
+        let wp_full = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.pause_on_fullscreen);
+        let wp_bat_th = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.throttle_on_battery);
+        let wp_bat_pa = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.pause_on_battery);
+        let wp_status = if !wp_enabled {
+            "Disabled"
+        } else if wp_paused {
+            "Paused"
+        } else {
+            "Running Smooth"
+        };
+        j.push_str(&format!(
+            "],\"wallpapers\":{{\"enabled\":{},\"active\":{},\"paused\":{},\"status_text\":{},\"pause_on_fullscreen\":{},\"throttle_on_battery\":{},\"pause_on_battery\":{},\"files\":[",
+            wp_enabled,
+            json_escape(wp_active),
+            wp_paused,
+            json_escape(wp_status),
+            wp_full,
+            wp_bat_th,
+            wp_bat_pa,
+        ));
+        for (i, f) in self.wallpaper_files.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let is_shader = f.to_ascii_lowercase().ends_with(".hlsl");
+            let is_builtin = is_builtin_shader(f);
+            j.push_str(&format!(
+                "{{\"name\":{},\"is_shader\":{},\"is_builtin\":{}}}",
+                json_escape(f),
+                is_shader,
+                is_builtin,
+            ));
+        }
+        j.push_str(&format!(
+            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"active_look\":{}}}}}",
+            self.boot_ms,
+            app_mem_mb,
+            self.cached_logon_task,
+            self.cached_reg_autostart,
+            self.grid_snap_px > 0,
+            self.global_locked,
+            self.studio_arrange_mode,
+            json_escape(self.active_look.as_deref().unwrap_or("")),
+        ));
+        studio.update_state_json(j);
+    }
+
+    /// Execute any pending commands sent from the loopback FastMeter Studio UI.
+    pub fn process_studio_commands(&mut self) {
+        let cmds = match self.studio {
+            Some(ref s) => s.drain_commands(),
+            None => return,
+        };
+        if cmds.is_empty() {
+            return;
+        }
+        for cmd in cmds {
+            match cmd {
+                StudioCommand::SelectWidget(name) => {
+                    self.selected_widget_name = name;
+                }
+                StudioCommand::ApplyVariant { variant_id } => {
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
+                        if let Some(sn) = v.category.skin_name() {
+                            self.selected_widget_name = sn.to_string();
+                        }
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                    }
+                }
+                StudioCommand::SetWidgetEnabled { name, enabled } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Enabled", if enabled { "1" } else { "0" }.to_string())],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetClickThrough {
+                    name,
+                    click_through,
+                } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[(
+                                "ClickThrough",
+                                if click_through { "1" } else { "0" }.to_string(),
+                            )],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetScale { name, scale } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Scale", format!("{:.2}", scale.clamp(0.5, 2.0)))],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetFont { name, font } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(&skin.path, &[("FontFace", font)]);
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetCornerRadius { name, radius } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("CornerRadius", format!("{:.0}", radius.clamp(0.0, 48.0)))],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetColor { name, slot, rgba } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                            let updated = apply_widget_color_slot_to_ini(&raw, slot, rgba);
+                            let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                            self.reload_skins(false);
+                        }
+                    }
+                }
+                StudioCommand::MatchWallpaperForWidget { name } => {
+                    if let Some(pal) = self.current_wallpaper_palette() {
+                        if let Some(skin) = self
+                            .all_skins
+                            .iter()
+                            .find(|s| s.name.eq_ignore_ascii_case(&name))
+                        {
+                            if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                                let updated = apply_palette_to_ini(&raw, &pal);
+                                let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                                self.reload_skins(false);
+                            }
+                        }
+                    }
+                }
+                StudioCommand::MatchWallpaperAll => {
+                    self.apply_wallpaper_palette_to_all_skins();
+                }
+                StudioCommand::ApplyLook { look_id } => {
+                    if let Some(idx) = DESKTOP_LOOKS.iter().position(|l| l.id == look_id) {
+                        self.handle_cc_action(CcAction::ApplyLook(idx));
+                    }
+                }
+                StudioCommand::ApplyGlobalFont { font } => {
+                    self.handle_cc_action(CcAction::ApplyFont(font));
+                }
+                StudioCommand::SelectWallpaper { name } => {
+                    self.handle_cc_action(CcAction::SelectWallpaper(name));
+                }
+                StudioCommand::AddWallpaper => {
+                    self.handle_cc_action(CcAction::AddWallpaperFile);
+                    self.thumb_cache.ensure_for_files(
+                        &self.wallpapers_dir,
+                        &self.wallpaper_files,
+                        self.tray_hwnd,
+                        WM_THUMB_READY,
+                    );
+                }
+                StudioCommand::DeleteWallpaper { name } => {
+                    if !name.is_empty() && !is_builtin_shader(&name) {
+                        if let Some(ref mut wp) = self.wallpaper {
+                            if wp.config.active.eq_ignore_ascii_case(&name) {
+                                let fallback = self
+                                    .wallpaper_files
+                                    .iter()
+                                    .find(|f| !f.eq_ignore_ascii_case(&name))
+                                    .cloned()
+                                    .unwrap_or_else(|| "SilkMesh.hlsl".to_string());
+                                wp.set_active(&fallback);
+                            }
+                        }
+                        let _ = std::fs::remove_file(self.wallpapers_dir.join(&name));
+                        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    }
+                }
+                StudioCommand::ToggleWpEnabled => self.handle_cc_action(CcAction::ToggleWpEnabled),
+                StudioCommand::ToggleWpPause => self.handle_cc_action(CcAction::ToggleWpPause),
+                StudioCommand::ToggleWpFullscreen => {
+                    self.handle_cc_action(CcAction::ToggleWpFullscreen)
+                }
+                StudioCommand::ToggleWpBatteryThrottle => {
+                    self.handle_cc_action(CcAction::ToggleWpBatteryThrottle)
+                }
+                StudioCommand::ToggleWpBatteryPause => {
+                    self.handle_cc_action(CcAction::ToggleWpBatteryPause)
+                }
+                StudioCommand::OpenWallpapersDir => open_folder_in_explorer(&self.wallpapers_dir),
+                StudioCommand::OpenSkinsDir => open_folder_in_explorer(&self.skins_dir),
+                StudioCommand::AutoAlignWidgets => self.auto_align_widgets(),
+                StudioCommand::ToggleGridSnap => self.cycle_grid_snap(),
+                StudioCommand::SetArrangeMode(en) => {
+                    self.studio_arrange_mode = en;
+                }
+                StudioCommand::ToggleLockAll => {
+                    self.global_locked = !self.global_locked;
+                }
+                StudioCommand::ToggleLogonTask => self.handle_cc_action(CcAction::ToggleLogonTask),
+                StudioCommand::ToggleRegistryStartup => {
+                    self.handle_cc_action(CcAction::ToggleRegistryStartup)
+                }
+                StudioCommand::CheckUpdates => self.handle_cc_action(CcAction::CheckUpdates),
+                StudioCommand::InstallUpdate => self.handle_cc_action(CcAction::InstallUpdate),
+                StudioCommand::StudioClosed => {
+                    self.studio_arrange_mode = false;
+                    if let Some(ref s) = self.studio {
+                        s.set_open(false);
+                    }
+                }
+            }
+        }
+        self.sync_studio_state();
     }
 
     pub fn close_control_center(&mut self) {
@@ -2125,6 +2519,12 @@ unsafe extern "system" fn tray_wnd_proc(
         } else if msg == WM_RELOAD_SKINS {
             unsafe { (*app_ptr).reload_skins(false) };
             return 0;
+        } else if msg == WM_STUDIO_CMD {
+            unsafe { (*app_ptr).process_studio_commands() };
+            return 0;
+        } else if msg == WM_THUMB_READY {
+            unsafe { (*app_ptr).sync_studio_state() };
+            return 0;
         } else if msg == WM_UPDATE_NOTIFY {
             if wparam == 1 {
                 unsafe { PostQuitMessage(0) };
@@ -2275,6 +2675,13 @@ unsafe extern "system" fn widget_wnd_proc(
                 if app.execute_button_action(action) {
                     app.repaint_single_widget(widget_idx);
                 }
+                return 0;
+            }
+            let studio_open = app.studio.as_ref().is_some_and(|s| s.is_open());
+            if studio_open && !app.studio_arrange_mode {
+                // Direct desktop click-to-select: select this widget in Studio without moving it!
+                app.selected_widget_name = app.widgets[widget_idx].skin.name.clone();
+                app.sync_studio_state();
                 return 0;
             }
             let can_drag = app.widgets[widget_idx].skin.draggable

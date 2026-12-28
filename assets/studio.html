@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FastMeter Studio</title>
+<style>
+  :root {
+    --bg: #0b0e16;
+    --surface: #121725;
+    --surface-2: #181f31;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-hi: rgba(125, 211, 252, 0.55);
+    --text: #f1f5f9;
+    --sub: #94a3b8;
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.16);
+    --danger: #f87171;
+    --ok: #34d399;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* Top Bar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 56px; padding: 0 20px;
+    background: rgba(18, 23, 37, 0.92);
+    border-bottom: 1px solid var(--border);
+    gap: 14px; flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg, #38bdf8, #818cf8);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+  }
+  .brand h1 { font-size: 14px; font-weight: 700; letter-spacing: 0.08em; }
+  .stat-pill {
+    font-size: 11px; color: var(--ok); background: rgba(52, 211, 153, 0.12);
+    padding: 3px 8px; border-radius: 999px; font-weight: 600;
+  }
+  .nav-tabs { display: flex; gap: 6px; background: rgba(255,255,255,0.04); padding: 4px; border-radius: 10px; }
+  .nav-tab {
+    border: none; background: transparent; color: var(--sub);
+    padding: 7px 16px; border-radius: 7px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .nav-tab:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+  .nav-tab.active { background: var(--accent-soft); color: #7dd3fc; }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+
+  .btn {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.05);
+    color: var(--text); padding: 7px 12px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.14s ease;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.18); }
+  .btn.primary { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+  .btn.primary:hover { background: rgba(56, 189, 248, 0.3); }
+  .btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+  .btn.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.38); color: #fecaca; }
+  .btn.danger:hover { background: rgba(248, 113, 113, 0.26); }
+  .btn.icon-only { padding: 7px 10px; }
+
+  /* Main View */
+  .main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .view { display: none; flex: 1; min-height: 0; }
+  .view.active { display: flex; }
+
+  /* Widgets Two-Pane Layout */
+  .gallery-pane {
+    flex: 1; min-width: 0; display: flex; flex-direction: column;
+    padding: 16px 20px; gap: 12px; overflow: hidden;
+  }
+  .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .search-box {
+    margin-left: auto; background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); padding: 6px 11px; font-size: 12px; width: 170px;
+    outline: none; user-select: text;
+  }
+  .search-box:focus { border-color: var(--border-hi); }
+  .chip {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    color: var(--sub); padding: 5px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.13s;
+  }
+  .chip:hover { color: var(--text); background: rgba(255,255,255,0.09); }
+  .chip.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+
+  .hint-banner {
+    font-size: 11.5px; color: var(--sub); background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.16); border-radius: 8px;
+    padding: 7px 12px; display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .card-grid {
+    flex: 1; overflow-y: auto; display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px; padding-right: 4px; align-content: start;
+  }
+  .widget-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 9px; cursor: pointer;
+    transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .widget-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.22); background: var(--surface-2); }
+  .widget-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
+  .thumb-wrap {
+    height: 102px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; padding: 8px; position: relative;
+    background: radial-gradient(circle at 30% 20%, #1c2438, #0c101b);
+  }
+  .thumb-wrap.light { background: linear-gradient(135deg, #ebe5da, #d9d0c1); }
+  .thumb-wrap.glass { background: linear-gradient(135deg, #5459a8, #b85d8e); }
+  .thumb-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .card-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .card-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-badge { font-size: 10px; font-weight: 700; color: #7dd3fc; text-transform: uppercase; letter-spacing: 0.05em; }
+  .card-sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Right Inspector Pane */
+  .inspector {
+    width: 340px; flex-shrink: 0; background: var(--surface);
+    border-left: 1px solid var(--border); padding: 16px 18px;
+    overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  }
+  .insp-head { display: flex; align-items: center; justify-content: space-between; }
+  .insp-head h2 { font-size: 15px; font-weight: 700; }
+  .insp-section {
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+    border-radius: 11px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .sec-label {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em;
+    color: var(--sub); text-transform: uppercase;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+  .size-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .size-btn {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    color: var(--text); padding: 6px; border-radius: 7px; font-size: 12px;
+    font-weight: 700; cursor: pointer;
+  }
+  .size-btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+
+  select.field {
+    width: 100%; background: #0f1421; color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 10px; font-size: 12.5px; outline: none; cursor: pointer;
+  }
+
+  /* 5-Slot Per-Element Color Picker */
+  .slot-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .slot-tab {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    color: var(--sub); padding: 6px 8px; border-radius: 8px; font-size: 11.5px;
+    font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 7px;
+  }
+  .slot-tab:last-child { grid-column: span 2; }
+  .slot-tab.active { background: var(--accent-soft); border-color: var(--border-hi); color: var(--text); }
+  .slot-dot {
+    width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.35);
+    background-image: linear-gradient(45deg, #444 25%, transparent 25%), linear-gradient(-45deg, #444 25%, transparent 25%);
+    background-size: 6px 6px;
+  }
+  .wheel-box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 2px; }
+  canvas#colorWheel { width: 152px; height: 152px; border-radius: 50%; cursor: crosshair; }
+  .slider-row { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+  .slider-row label { display: flex; justify-content: space-between; font-size: 11px; color: var(--sub); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .color-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
+
+  /* Toggle Switch */
+  .switch { position: relative; width: 38px; height: 21px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; inset: 0; background: rgba(255,255,255,0.16);
+    border-radius: 999px; cursor: pointer; transition: 0.16s;
+  }
+  .slider:before {
+    content: ""; position: absolute; width: 15px; height: 15px; left: 3px; top: 3px;
+    background: white; border-radius: 50%; transition: 0.16s;
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(17px); }
+
+  /* Wallpapers & Presets Views */
+  .full-pane { flex: 1; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .wp-header {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 12px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .wp-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px;
+  }
+  .wp-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    overflow: hidden; cursor: pointer; transition: all 0.14s; position: relative;
+  }
+  .wp-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.22); }
+  .wp-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.4); }
+  .wp-thumb { height: 118px; width: 100%; object-fit: cover; display: block; background: #0d1220; }
+  .wp-info { padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
+  .wp-del {
+    position: absolute; top: 8px; right: 8px; width: 26px; height: 26px;
+    border-radius: 7px; border: 1px solid rgba(255,255,255,0.2);
+    background: rgba(15, 20, 32, 0.82); color: #fca5a5; cursor: pointer;
+    display: none; align-items: center; justify-content: center; font-size: 13px;
+  }
+  .wp-card:hover .wp-del { display: flex; }
+  .wp-del:hover { background: rgba(239, 68, 68, 0.85); color: white; }
+
+  .looks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .look-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px; cursor: pointer; display: flex; gap: 12px; align-items: center; transition: all 0.14s;
+  }
+  .look-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.22); }
+  .look-card.active { border-color: var(--accent); background: rgba(56,189,248,0.08); }
+  .look-swatch { width: 64px; height: 54px; border-radius: 9px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.18); }
+
+  /* Settings Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(5, 8, 15, 0.7);
+    display: none; align-items: center; justify-content: center; z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 440px; max-width: 92vw; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  ::-webkit-scrollbar { width: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>FASTMETER STUDIO</h1>
+      <span class="stat-pill" id="statPill">Fast & Light</span>
+    </div>
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="widgets">Widgets</button>
+      <button class="nav-tab" data-tab="wallpapers">Wallpapers</button>
+      <button class="nav-tab" data-tab="presets">Presets</button>
+    </nav>
+    <div class="top-actions">
+      <button class="btn" id="btnArrange" title="Unlock desktop dragging on soft dot grid">Move Widgets: Off</button>
+      <button class="btn" id="btnAutoAlign">Auto-Align</button>
+      <button class="btn icon-only" id="btnSettings" title="System & Shortcuts">&#9881;</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- TAB 1: WIDGETS + PER-ELEMENT INSPECTOR -->
+    <section class="view active" id="view-widgets">
+      <div class="gallery-pane">
+        <div class="filter-bar" id="catBar">
+          <button class="chip active" data-cat="Clock">Clock</button>
+          <button class="chip" data-cat="Media">Media</button>
+          <button class="chip" data-cat="System">System</button>
+          <button class="chip" data-cat="Devices">Devices</button>
+          <button class="chip" data-cat="All">All</button>
+          <input class="search-box" id="widgetSearch" placeholder="Search styles..." />
+        </div>
+        <div class="filter-bar" id="tagBar">
+          <button class="chip active" data-tag="All">All Styles</button>
+          <button class="chip" data-tag="Zen">Zen</button>
+          <button class="chip" data-tag="Glass">Glass</button>
+          <button class="chip" data-tag="Cozy">Cozy</button>
+          <button class="chip" data-tag="Noir">Noir</button>
+          <button class="chip" data-tag="Space">Space</button>
+          <button class="chip" data-tag="Cyber">Cyber</button>
+          <button class="chip" data-tag="Work">Work</button>
+        </div>
+        <div class="hint-banner">
+          <span>Tip: Click any widget directly on your desktop to edit its colors &amp; style here.</span>
+          <button class="btn" id="btnSnapToggle" style="padding:4px 9px;font-size:11px;">Dot Grid Snap: On</button>
+        </div>
+        <div class="card-grid" id="widgetGrid"></div>
+      </div>
+
+      <aside class="inspector" id="inspector">
+        <div class="insp-head">
+          <h2 id="inspTitle">Clock Settings</h2>
+          <label class="switch" title="Show or hide this widget">
+            <input type="checkbox" id="chkWidgetEnabled" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="insp-section">
+          <div class="sec-label"><span>Layout &amp; Font</span></div>
+          <div class="size-row" id="sizeRow">
+            <button class="size-btn" data-scale="0.85">S</button>
+            <button class="size-btn" data-scale="1.00">M</button>
+            <button class="size-btn" data-scale="1.15">L</button>
+            <button class="size-btn" data-scale="1.30">XL</button>
+          </div>
+          <select class="field" id="fontSelect"></select>
+          <div class="slider-row">
+            <label><span>Corner Radius</span><span id="radVal">14px</span></label>
+            <input type="range" id="radiusSlider" min="0" max="32" value="14" />
+          </div>
+          <div class="row-between">
+            <span>Click-Through (pass mouse clicks)</span>
+            <label class="switch">
+              <input type="checkbox" id="chkClickThrough" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <div class="sec-label">
+            <span>Element Colors</span>
+            <span id="hexPreview" style="font-family:monospace;color:#7dd3fc;">#FFFFFF</span>
+          </div>
+          <div class="slot-tabs" id="slotTabs">
+            <button class="slot-tab active" data-slot="primary"><span class="slot-dot" id="dot-primary"></span><span id="lbl-primary">Time</span></button>
+            <button class="slot-tab" data-slot="secondary"><span class="slot-dot" id="dot-secondary"></span><span id="lbl-secondary">Date &amp; Year</span></button>
+            <button class="slot-tab" data-slot="accent"><span class="slot-dot" id="dot-accent"></span><span id="lbl-accent">Accent</span></button>
+            <button class="slot-tab" data-slot="background"><span class="slot-dot" id="dot-background"></span><span>Background</span></button>
+            <button class="slot-tab" data-slot="border"><span class="slot-dot" id="dot-border"></span><span>Border</span></button>
+          </div>
+          <div class="wheel-box">
+            <canvas id="colorWheel" width="152" height="152"></canvas>
+            <div class="slider-row">
+              <label><span>Brightness</span><span id="brightVal">100%</span></label>
+              <input type="range" id="brightSlider" min="5" max="100" value="100" />
+            </div>
+            <div class="slider-row">
+              <label><span>Opacity</span><span id="alphaVal">100%</span></label>
+              <input type="range" id="alphaSlider" min="0" max="100" value="100" />
+            </div>
+            <div class="color-actions">
+              <button class="btn primary" id="btnEyedropper">Eyedropper</button>
+              <button class="btn" id="btnMatchWp">Match Wallpaper</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- TAB 2: WALLPAPERS -->
+    <section class="view" id="view-wallpapers">
+      <div class="full-pane">
+        <div class="wp-header">
+          <div>
+            <div style="font-size:14px;font-weight:700;" id="wpActiveName">Loading...</div>
+            <div style="font-size:12px;color:var(--ok);margin-top:2px;" id="wpStatusText">Running</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button class="btn primary" id="btnWpAdd">+ Add</button>
+            <button class="btn danger" id="btnWpDelete">Delete</button>
+            <button class="btn" id="btnWpPause">Pause</button>
+            <label class="switch" title="Enable live wallpaper">
+              <input type="checkbox" id="chkWpEnabled" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="wp-grid" id="wpGrid"></div>
+        <div class="insp-section" style="margin-top:4px;">
+          <div class="sec-label"><span>Power &amp; Performance</span></div>
+          <div class="row-between"><span>Auto-pause on fullscreen / maximized apps</span><label class="switch"><input type="checkbox" id="chkWpFull" /><span class="slider"></span></label></div>
+          <div class="row-between"><span>Throttle FPS on laptop battery</span><label class="switch"><input type="checkbox" id="chkWpBatThrottle" /><span class="slider"></span></label></div>
+          <div class="row-between"><span>Auto-pause completely on battery</span><label class="switch"><input type="checkbox" id="chkWpBatPause" /><span class="slider"></span></label></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: PRESETS (LOOKS) -->
+    <section class="view" id="view-presets">
+      <div class="full-pane">
+        <div class="wp-header">
+          <div>
+            <div style="font-size:14px;font-weight:700;">1-Click Desktop Presets</div>
+            <div style="font-size:12px;color:var(--sub);margin-top:2px;">Applies a curated wallpaper, font, and matching widget set in one click.</div>
+          </div>
+          <button class="btn primary" id="btnMatchAllPresets">Match All Widgets to Wallpaper</button>
+        </div>
+        <div class="looks-grid" id="looksGrid"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- SYSTEM SETTINGS MODAL -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <div class="insp-head">
+      <h2>System &amp; Shortcuts</h2>
+      <button class="btn icon-only" id="btnCloseModal">&#10005;</button>
+    </div>
+    <div class="insp-section">
+      <div class="row-between"><span>Start fast at Windows Sign-In (Task)</span><label class="switch"><input type="checkbox" id="chkLogonTask" /><span class="slider"></span></label></div>
+      <div class="row-between"><span>Start with Windows (Registry)</span><label class="switch"><input type="checkbox" id="chkRegStartup" /><span class="slider"></span></label></div>
+      <div class="row-between"><span>Lock all widget positions</span><label class="switch"><input type="checkbox" id="chkLockAll" /><span class="slider"></span></label></div>
+    </div>
+    <div class="insp-section" style="font-size:12px;color:var(--sub);gap:6px;">
+      <div class="sec-label"><span>Global Shortcuts</span></div>
+      <div><b>Ctrl + Alt + O</b> — Open FastMeter Studio</div>
+      <div><b>Ctrl + Alt + Space</b> — Peek widgets above apps</div>
+      <div><b>Ctrl + Alt + H</b> — Hide / Show all widgets</div>
+      <div><b>Ctrl + Alt + P</b> — Pause / Resume wallpaper</div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn" id="btnOpenSkins">Skins Folder</button>
+      <button class="btn" id="btnOpenWpDir">Wallpapers Folder</button>
+      <button class="btn primary" id="btnCheckUpdates">Check Updates</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+let state = null;
+let curTab = 'widgets';
+let curCat = 'Clock';
+let curTag = 'All';
+let curSlot = 'primary';
+let wheelH = 200, wheelS = 0.7, wheelV = 1.0, wheelA = 255;
+let draggingWheel = false;
+let lastRevision = -1;
+
+const SLOT_LABELS = {
+  Clock:   { primary: 'Time',   secondary: 'Date & Year', accent: 'Accent' },
+  Media:   { primary: 'Title',  secondary: 'Artist',      accent: 'Wave & Play' },
+  System:  { primary: 'Values', secondary: 'Labels',      accent: 'Bars & Graph' },
+  Devices: { primary: 'Text',   secondary: 'Subtext',     accent: 'Rings' },
+};
+
+async function apiPost(payload) {
+  await fetch('/api/action?token=' + encodeURIComponent(TOKEN), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Studio-Token': TOKEN },
+    body: JSON.stringify(payload),
+  });
+  await refreshState(true);
+}
+
+async function refreshState(force) {
+  try {
+    const res = await fetch('/api/state?token=' + encodeURIComponent(TOKEN));
+    if (!res.ok) return;
+    const next = await res.json();
+    if (!force && next.revision === lastRevision) return;
+    const prevSel = state ? state.selected_widget : null;
+    state = next;
+    lastRevision = next.revision;
+    if (next.selected_widget && next.selected_widget !== prevSel) {
+      if (curCat !== 'All') curCat = next.selected_widget;
+      syncWheelFromCurrentSlot();
+    }
+    renderAll();
+  } catch (_) {}
+}
+
+function getSelectedWidget() {
+  if (!state) return null;
+  const name = state.selected_widget || 'Clock';
+  return state.widgets.find(w => w.name.toLowerCase() === name.toLowerCase()) || state.widgets[0] || null;
+}
+
+function rgbaToCss(c) { return `rgba(${c[0]},${c[1]},${c[2]},${(c[3]/255).toFixed(2)})`; }
+function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60; if (h < 0) h += 360;
+  }
+  const s = max === 0 ? 0 : d / max;
+  return [h, s, max];
+}
+function hsvToRgb(h, s, v) {
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  let r=0, g=0, b=0;
+  if (h < 60) [r,g,b]=[c,x,0]; else if (h < 120) [r,g,b]=[x,c,0];
+  else if (h < 180) [r,g,b]=[0,c,x]; else if (h < 240) [r,g,b]=[0,x,c];
+  else if (h < 300) [r,g,b]=[x,0,c]; else [r,g,b]=[c,0,x];
+  return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+}
+
+function drawColorWheel() {
+  const canvas = document.getElementById('colorWheel');
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height, cx = w/2, cy = h/2, rad = w/2 - 3;
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (x + 0.5 - cx) / rad, dy = (y + 0.5 - cy) / rad;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 1.02) {
+        let hue = Math.atan2(dy, dx) * 180 / Math.PI;
+        if (hue < 0) hue += 360;
+        const [r, g, b] = hsvToRgb(hue, Math.min(dist, 1), wheelV);
+        const i = (y * w + x) * 4;
+        img.data[i] = r; img.data[i+1] = g; img.data[i+2] = b;
+        img.data[i+3] = dist > 0.99 ? Math.max(0, Math.round((1.02 - dist) / 0.03 * 255)) : 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  // Draw selection reticle
+  const ang = wheelH * Math.PI / 180;
+  const px = cx + Math.cos(ang) * wheelS * rad;
+  const py = cy + Math.sin(ang) * wheelS * rad;
+  ctx.beginPath();
+  ctx.arc(px, py, 6, 0, Math.PI * 2);
+  ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(px, py, 7.5, 0, Math.PI * 2);
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.stroke();
+}
+
+function syncWheelFromCurrentSlot() {
+  const w = getSelectedWidget();
+  if (!w || !w.colors) return;
+  const rgba = w.colors[curSlot] || [255, 255, 255, 255];
+  const [h, s, v] = rgbToHsv(rgba[0], rgba[1], rgba[2]);
+  wheelH = h; wheelS = s; wheelV = Math.max(0.05, v); wheelA = rgba[3];
+  document.getElementById('brightSlider').value = Math.round(wheelV * 100);
+  document.getElementById('brightVal').textContent = Math.round(wheelV * 100) + '%';
+  document.getElementById('alphaSlider').value = Math.round(wheelA / 255 * 100);
+  document.getElementById('alphaVal').textContent = Math.round(wheelA / 255 * 100) + '%';
+  document.getElementById('hexPreview').textContent = rgbToHex(rgba[0], rgba[1], rgba[2]);
+  drawColorWheel();
+}
+
+let colorTimer = null;
+function pushWheelColor(immediate) {
+  const w = getSelectedWidget();
+  if (!w) return;
+  const [r, g, b] = hsvToRgb(wheelH, wheelS, wheelV);
+  document.getElementById('hexPreview').textContent = rgbToHex(r, g, b);
+  document.getElementById('dot-' + curSlot).style.background = rgbaToCss([r, g, b, wheelA]);
+  drawColorWheel();
+  const send = () => apiPost({ op: 'set_widget_color', name: w.name, slot: curSlot, r, g, b, a: wheelA });
+  clearTimeout(colorTimer);
+  if (immediate) send(); else colorTimer = setTimeout(send, 45);
+}
+
+function renderAll() {
+  if (!state) return;
+  document.getElementById('statPill').textContent = `${state.system.boot_ms.toFixed(0)}ms • ${state.system.app_mem_mb.toFixed(1)} MB`;
+  const btnArr = document.getElementById('btnArrange');
+  btnArr.textContent = state.system.arrange_mode ? 'Move Widgets: On' : 'Move Widgets: Off';
+  btnArr.classList.toggle('active', state.system.arrange_mode);
+  document.getElementById('btnSnapToggle').textContent = state.system.grid_snap_on ? 'Dot Grid Snap: On' : 'Dot Grid Snap: Off';
+
+  // Category chips
+  document.querySelectorAll('#catBar .chip').forEach(b => b.classList.toggle('active', b.dataset.cat === curCat));
+  document.querySelectorAll('#tagBar .chip').forEach(b => b.classList.toggle('active', b.dataset.tag === curTag));
+
+  // Widget gallery cards
+  const q = document.getElementById('widgetSearch').value.trim().toLowerCase();
+  const grid = document.getElementById('widgetGrid');
+  grid.innerHTML = '';
+  const filtered = state.variants.filter(v =>
+    (curCat === 'All' || v.category === curCat) &&
+    (curTag === 'All' || v.tag === curTag) &&
+    (!q || v.name.toLowerCase().includes(q) || v.subtitle.toLowerCase().includes(q) || v.tag.toLowerCase().includes(q))
+  );
+  for (const v of filtered) {
+    const owner = state.widgets.find(w => w.name.toLowerCase() === v.category.toLowerCase());
+    const isActive = owner && owner.active_variant === v.id;
+    const card = document.createElement('div');
+    card.className = 'widget-card' + (isActive ? ' active' : '');
+    const wrapCls = (v.tag === 'Zen' || v.tag === 'Cozy') ? 'thumb-wrap light' : (v.tag === 'Glass' ? 'thumb-wrap glass' : 'thumb-wrap');
+    card.innerHTML = `
+      <div class="${wrapCls}">
+        <img src="/api/thumb/widget?id=${encodeURIComponent(v.id)}&token=${encodeURIComponent(TOKEN)}" alt="${v.name}" />
+      </div>
+      <div class="card-meta">
+        <span class="card-title">${v.name}</span>
+        <span class="card-badge">${isActive ? 'ACTIVE' : v.tag}</span>
+      </div>
+      <div class="card-sub">${v.subtitle}</div>`;
+    card.onclick = () => apiPost({ op: 'apply_variant', variant_id: v.id });
+    grid.appendChild(card);
+  }
+
+  // Right Inspector
+  const w = getSelectedWidget();
+  if (w) {
+    document.getElementById('inspTitle').textContent = `${w.name} Settings`;
+    document.getElementById('chkWidgetEnabled').checked = !!w.enabled;
+    document.getElementById('chkClickThrough').checked = !!w.click_through;
+    const lbls = SLOT_LABELS[w.name] || SLOT_LABELS.Clock;
+    document.getElementById('lbl-primary').textContent = lbls.primary;
+    document.getElementById('lbl-secondary').textContent = lbls.secondary;
+    document.getElementById('lbl-accent').textContent = lbls.accent;
+    document.querySelectorAll('#sizeRow .size-btn').forEach(b => {
+      b.classList.toggle('active', Math.abs(parseFloat(b.dataset.scale) - w.scale) < 0.05);
+    });
+    const fSel = document.getElementById('fontSelect');
+    if (fSel.options.length === 0) {
+      for (const f of state.fonts) {
+        const opt = document.createElement('option');
+        opt.value = f.face; opt.textContent = f.face;
+        fSel.appendChild(opt);
+      }
+    }
+    fSel.value = w.colors.font_face || 'Segoe UI';
+    document.getElementById('radiusSlider').value = Math.round(w.colors.corner_radius);
+    document.getElementById('radVal').textContent = Math.round(w.colors.corner_radius) + 'px';
+    for (const s of ['primary', 'secondary', 'accent', 'background', 'border']) {
+      document.getElementById('dot-' + s).style.background = rgbaToCss(w.colors[s]);
+    }
+    if (!draggingWheel) syncWheelFromCurrentSlot();
+  }
+
+  // Wallpapers tab
+  const wp = state.wallpapers;
+  document.getElementById('wpActiveName').textContent = wp.active || 'None';
+  document.getElementById('wpStatusText').textContent = wp.status_text || 'Running';
+  document.getElementById('btnWpPause').textContent = wp.paused ? 'Resume' : 'Pause';
+  document.getElementById('chkWpEnabled').checked = !!wp.enabled;
+  document.getElementById('chkWpFull').checked = !!wp.pause_on_fullscreen;
+  document.getElementById('chkWpBatThrottle').checked = !!wp.throttle_on_battery;
+  document.getElementById('chkWpBatPause').checked = !!wp.pause_on_battery;
+  const activeEntry = wp.files.find(f => f.name.toLowerCase() === (wp.active || '').toLowerCase());
+  const delBtn = document.getElementById('btnWpDelete');
+  delBtn.disabled = !activeEntry || activeEntry.is_builtin;
+  delBtn.style.opacity = delBtn.disabled ? '0.45' : '1';
+
+  const wpGrid = document.getElementById('wpGrid');
+  wpGrid.innerHTML = '';
+  for (const f of wp.files) {
+    const isAct = wp.enabled && f.name.toLowerCase() === (wp.active || '').toLowerCase();
+    const card = document.createElement('div');
+    card.className = 'wp-card' + (isAct ? ' active' : '');
+    const disp = f.name.replace(/\.hlsl$/i, '');
+    card.innerHTML = `
+      <img class="wp-thumb" src="/api/thumb/wp?name=${encodeURIComponent(f.name)}&token=${encodeURIComponent(TOKEN)}" alt="${disp}" />
+      ${f.is_builtin ? '' : '<button class="wp-del" title="Delete wallpaper">&#128465;</button>'}
+      <div class="wp-info">
+        <span style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${disp}</span>
+        <span class="card-badge">${isAct ? 'ACTIVE' : (f.is_shader ? 'Shader' : 'Video')}</span>
+      </div>`;
+    card.onclick = (e) => {
+      if (e.target.classList.contains('wp-del')) {
+        e.stopPropagation();
+        apiPost({ op: 'delete_wallpaper', name: f.name });
+      } else {
+        apiPost({ op: 'select_wallpaper', name: f.name });
+      }
+    };
+    wpGrid.appendChild(card);
+  }
+
+  // Presets tab
+  const looksGrid = document.getElementById('looksGrid');
+  looksGrid.innerHTML = '';
+  for (const l of state.looks) {
+    const isAct = state.system.active_look === l.id;
+    const card = document.createElement('div');
+    card.className = 'look-card' + (isAct ? ' active' : '');
+    card.innerHTML = `
+      <div class="look-swatch" style="background:linear-gradient(135deg,${l.preview_a},${l.preview_b});"></div>
+      <div style="min-width:0;">
+        <div style="font-size:13.5px;font-weight:700;">${l.name}</div>
+        <div style="font-size:11.5px;color:var(--sub);margin-top:2px;">${l.tagline}</div>
+        <div style="font-size:10.5px;color:#7dd3fc;margin-top:4px;font-weight:700;">${isAct ? 'ACTIVE PRESET' : l.font_face}</div>
+      </div>`;
+    card.onclick = () => apiPost({ op: 'apply_look', look_id: l.id });
+    looksGrid.appendChild(card);
+  }
+
+  // System modal switches
+  document.getElementById('chkLogonTask').checked = !!state.system.logon_task;
+  document.getElementById('chkRegStartup').checked = !!state.system.reg_startup;
+  document.getElementById('chkLockAll').checked = !!state.system.locked;
+}
+
+// Event Wiring
+document.querySelectorAll('.nav-tab').forEach(btn => {
+  btn.onclick = () => {
+    curTab = btn.dataset.tab;
+    document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + curTab));
+  };
+});
+
+document.querySelectorAll('#catBar .chip').forEach(btn => {
+  btn.onclick = () => {
+    curCat = btn.dataset.cat;
+    if (curCat !== 'All') apiPost({ op: 'select_widget', name: curCat });
+    else renderAll();
+  };
+});
+document.querySelectorAll('#tagBar .chip').forEach(btn => {
+  btn.onclick = () => { curTag = btn.dataset.tag; renderAll(); };
+});
+document.getElementById('widgetSearch').oninput = () => renderAll();
+
+document.querySelectorAll('#slotTabs .slot-tab').forEach(btn => {
+  btn.onclick = () => {
+    curSlot = btn.dataset.slot;
+    document.querySelectorAll('#slotTabs .slot-tab').forEach(b => b.classList.toggle('active', b === btn));
+    syncWheelFromCurrentSlot();
+  };
+});
+
+// Color wheel pointer drag
+const wheelCanvas = document.getElementById('colorWheel');
+function updateWheelFromEvent(e) {
+  const rect = wheelCanvas.getBoundingClientRect();
+  const dx = ((e.clientX - rect.left) / (rect.width / 2)) - 1;
+  const dy = ((e.clientY - rect.top) / (rect.height / 2)) - 1;
+  const dist = Math.min(1, Math.hypot(dx, dy));
+  let hue = Math.atan2(dy, dx) * 180 / Math.PI;
+  if (hue < 0) hue += 360;
+  wheelH = hue; wheelS = dist;
+  pushWheelColor(false);
+}
+wheelCanvas.onpointerdown = (e) => { draggingWheel = true; wheelCanvas.setPointerCapture(e.pointerId); updateWheelFromEvent(e); };
+wheelCanvas.onpointermove = (e) => { if (draggingWheel) updateWheelFromEvent(e); };
+wheelCanvas.onpointerup = () => { if (draggingWheel) { draggingWheel = false; pushWheelColor(true); } };
+
+document.getElementById('brightSlider').oninput = (e) => {
+  wheelV = parseInt(e.target.value, 10) / 100;
+  document.getElementById('brightVal').textContent = e.target.value + '%';
+  pushWheelColor(false);
+};
+document.getElementById('alphaSlider').oninput = (e) => {
+  wheelA = Math.round(parseInt(e.target.value, 10) / 100 * 255);
+  document.getElementById('alphaVal').textContent = e.target.value + '%';
+  pushWheelColor(false);
+};
+
+// Native Chromium EyeDropper with live magnifier loupe!
+document.getElementById('btnEyedropper').onclick = async () => {
+  if (!window.EyeDropper) { alert('EyeDropper not supported in this browser.'); return; }
+  try {
+    const res = await new window.EyeDropper().open();
+    const hex = res.sRGBHex.replace('#', '');
+    const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+    const [h, s, v] = rgbToHsv(r, g, b);
+    wheelH = h; wheelS = s; wheelV = Math.max(0.05, v);
+    if (wheelA < 40) wheelA = 255;
+    document.getElementById('brightSlider').value = Math.round(wheelV * 100);
+    document.getElementById('brightVal').textContent = Math.round(wheelV * 100) + '%';
+    document.getElementById('alphaSlider').value = Math.round(wheelA / 255 * 100);
+    document.getElementById('alphaVal').textContent = Math.round(wheelA / 255 * 100) + '%';
+    pushWheelColor(true);
+  } catch (_) {}
+};
+
+document.getElementById('btnMatchWp').onclick = () => {
+  const w = getSelectedWidget();
+  if (w) apiPost({ op: 'match_wallpaper_widget', name: w.name });
+};
+document.getElementById('btnMatchAllPresets').onclick = () => apiPost({ op: 'match_wallpaper_all' });
+
+document.getElementById('chkWidgetEnabled').onchange = (e) => {
+  const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_enabled', name: w.name, enabled: e.target.checked });
+};
+document.getElementById('chkClickThrough').onchange = (e) => {
+  const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_click_through', name: w.name, click_through: e.target.checked });
+};
+document.querySelectorAll('#sizeRow .size-btn').forEach(btn => {
+  btn.onclick = () => {
+    const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_scale', name: w.name, scale: parseFloat(btn.dataset.scale) });
+  };
+});
+document.getElementById('fontSelect').onchange = (e) => {
+  const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_font', name: w.name, font: e.target.value });
+};
+document.getElementById('radiusSlider').oninput = (e) => {
+  document.getElementById('radVal').textContent = e.target.value + 'px';
+  const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_radius', name: w.name, radius: parseFloat(e.target.value) });
+};
+
+// Topbar & Wallpapers & Modal controls
+document.getElementById('btnArrange').onclick = () => apiPost({ op: 'set_arrange_mode', enabled: !(state && state.system.arrange_mode) });
+document.getElementById('btnAutoAlign').onclick = () => apiPost({ op: 'auto_align' });
+document.getElementById('btnSnapToggle').onclick = () => apiPost({ op: 'toggle_grid_snap' });
+document.getElementById('btnWpAdd').onclick = () => apiPost({ op: 'add_wallpaper' });
+document.getElementById('btnWpDelete').onclick = () => {
+  if (state && state.wallpapers.active) apiPost({ op: 'delete_wallpaper', name: state.wallpapers.active });
+};
+document.getElementById('btnWpPause').onclick = () => apiPost({ op: 'toggle_wp_pause' });
+document.getElementById('chkWpEnabled').onchange = () => apiPost({ op: 'toggle_wp_enabled' });
+document.getElementById('chkWpFull').onchange = () => apiPost({ op: 'toggle_wp_fullscreen' });
+document.getElementById('chkWpBatThrottle').onchange = () => apiPost({ op: 'toggle_wp_battery_throttle' });
+document.getElementById('chkWpBatPause').onchange = () => apiPost({ op: 'toggle_wp_battery_pause' });
+
+const modal = document.getElementById('settingsModal');
+document.getElementById('btnSettings').onclick = () => modal.classList.add('open');
+document.getElementById('btnCloseModal').onclick = () => modal.classList.remove('open');
+modal.onclick = (e) => { if (e.target === modal) modal.classList.remove('open'); };
+document.getElementById('chkLogonTask').onchange = () => apiPost({ op: 'toggle_logon_task' });
+document.getElementById('chkRegStartup').onchange = () => apiPost({ op: 'toggle_reg_startup' });
+document.getElementById('chkLockAll').onchange = () => apiPost({ op: 'toggle_lock_all' });
+document.getElementById('btnOpenSkins').onclick = () => apiPost({ op: 'open_skins_dir' });
+document.getElementById('btnOpenWpDir').onclick = () => apiPost({ op: 'open_wallpapers_dir' });
+document.getElementById('btnCheckUpdates').onclick = () => apiPost({ op: 'check_updates' });
+
+window.addEventListener('beforeunload', () => {
+  navigator.sendBeacon('/api/close?token=' + encodeURIComponent(TOKEN), '');
+});
+
+drawColorWheel();
+refreshState(true);
+setInterval(() => refreshState(false), 450);
+</script>
+</body>
+</html>

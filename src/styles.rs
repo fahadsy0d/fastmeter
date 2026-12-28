@@ -758,6 +758,297 @@ pub fn apply_custom_color_to_ini(raw_ini: &str, r: u8, g: u8, b: u8) -> String {
     out
 }
 
+/// Per-element color & typography settings for an individual desktop widget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetColors {
+    pub primary: [u8; 4],
+    pub secondary: [u8; 4],
+    pub accent: [u8; 4],
+    pub background: [u8; 4],
+    pub border: [u8; 4],
+    pub corner_radius: f32,
+    pub font_face: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetColorSlot {
+    Primary,
+    Secondary,
+    Accent,
+    Background,
+    Border,
+}
+
+fn parse_rgba_or(val: &str, fallback: [u8; 4]) -> [u8; 4] {
+    Color::parse(val)
+        .map(|c| {
+            let v = c.argb();
+            [
+                ((v >> 16) & 0xFF) as u8,
+                ((v >> 8) & 0xFF) as u8,
+                (v & 0xFF) as u8,
+                ((v >> 24) & 0xFF) as u8,
+            ]
+        })
+        .unwrap_or(fallback)
+}
+
+/// Read the current per-element colors, corner radius, and font face from a widget `.ini`.
+pub fn read_widget_colors_from_ini(raw_ini: &str) -> WidgetColors {
+    let mut colors = WidgetColors {
+        primary: [244, 247, 255, 255],
+        secondary: [186, 196, 218, 225],
+        accent: [56, 189, 248, 255],
+        background: [15, 18, 27, 214],
+        border: [255, 255, 255, 36],
+        corner_radius: 14.0,
+        font_face: "Segoe UI".to_string(),
+    };
+    let mut has_primary = false;
+    let mut has_secondary = false;
+    let mut has_accent = false;
+    let mut section = String::new();
+
+    for line in raw_ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].to_ascii_lowercase();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if section == "rainmeter" {
+            match key {
+                "BackgroundColor" => colors.background = parse_rgba_or(val, colors.background),
+                "BorderColor" => colors.border = parse_rgba_or(val, colors.border),
+                "CornerRadius" => {
+                    if let Ok(r) = val.parse::<f32>() {
+                        colors.corner_radius = r.clamp(0.0, 48.0);
+                    }
+                }
+                "FontFace" if !val.is_empty() => colors.font_face = val.to_string(),
+                "TextColor" => {
+                    colors.primary = parse_rgba_or(val, colors.primary);
+                    has_primary = true;
+                }
+                "SubTextColor" => {
+                    colors.secondary = parse_rgba_or(val, colors.secondary);
+                    has_secondary = true;
+                }
+                "AccentColor" => {
+                    colors.accent = parse_rgba_or(val, colors.accent);
+                    has_accent = true;
+                }
+                _ => {}
+            }
+        } else {
+            if key == "FontColor" {
+                if !has_primary
+                    && (section.contains("time")
+                        || section.contains("title")
+                        || section.contains("val"))
+                {
+                    colors.primary = parse_rgba_or(val, colors.primary);
+                    has_primary = true;
+                } else if !has_secondary
+                    && (section.contains("date")
+                        || section.contains("artist")
+                        || section.contains("label")
+                        || section.contains("net"))
+                {
+                    colors.secondary = parse_rgba_or(val, colors.secondary);
+                    has_secondary = true;
+                } else if !has_accent
+                    && (section.contains("bat")
+                        || section.contains("tag")
+                        || section.contains("sec")
+                        || section.contains("status"))
+                {
+                    colors.accent = parse_rgba_or(val, colors.accent);
+                    has_accent = true;
+                }
+            } else if key == "FontFace" && colors.font_face == "Segoe UI" && !val.is_empty() {
+                colors.font_face = val.to_string();
+            } else if !has_accent && matches!(key, "BarColor" | "LineColor" | "BassColor") {
+                colors.accent = parse_rgba_or(val, colors.accent);
+                has_accent = true;
+            }
+        }
+    }
+    colors
+}
+
+/// Update a single independent color slot (Primary Text, Secondary/Date Text, Accent, Background,
+/// or Border) inside a widget `.ini` without clobbering the other slots.
+pub fn apply_widget_color_slot_to_ini(
+    raw_ini: &str,
+    slot: WidgetColorSlot,
+    rgba: [u8; 4],
+) -> String {
+    let val_str = format!("{},{},{},{}", rgba[0], rgba[1], rgba[2], rgba[3]);
+    let mut out = String::with_capacity(raw_ini.len() + 64);
+    let mut section = String::new();
+    let mut saw_rainmeter_key = false;
+    let mut saw_border_width = false;
+
+    for line in raw_ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            // Before leaving [Rainmeter], inject missing key if needed
+            if section == "rainmeter" {
+                if !saw_rainmeter_key {
+                    let key_name = match slot {
+                        WidgetColorSlot::Primary => "TextColor",
+                        WidgetColorSlot::Secondary => "SubTextColor",
+                        WidgetColorSlot::Accent => "AccentColor",
+                        WidgetColorSlot::Background => "BackgroundColor",
+                        WidgetColorSlot::Border => "BorderColor",
+                    };
+                    out.push_str(&format!("{key_name}={val_str}\r\n"));
+                }
+                if slot == WidgetColorSlot::Border && !saw_border_width {
+                    let bw = if rgba[3] > 0 { "1" } else { "0" };
+                    out.push_str(&format!("BorderWidth={bw}\r\n"));
+                }
+            }
+            section = trimmed[1..trimmed.len() - 1].to_ascii_lowercase();
+            out.push_str(line);
+            out.push_str("\r\n");
+            continue;
+        }
+        if let Some((k, _)) = line.split_once('=') {
+            let key = k.trim();
+            if section == "rainmeter" {
+                match (slot, key) {
+                    (WidgetColorSlot::Primary, "TextColor")
+                    | (WidgetColorSlot::Secondary, "SubTextColor")
+                    | (WidgetColorSlot::Accent, "AccentColor")
+                    | (WidgetColorSlot::Background, "BackgroundColor")
+                    | (WidgetColorSlot::Border, "BorderColor") => {
+                        saw_rainmeter_key = true;
+                        out.push_str(&format!("{key}={val_str}\r\n"));
+                    }
+                    (WidgetColorSlot::Border, "BorderWidth") => {
+                        saw_border_width = true;
+                        let bw = if rgba[3] > 0 { "1" } else { "0" };
+                        out.push_str(&format!("BorderWidth={bw}\r\n"));
+                    }
+                    _ => {
+                        out.push_str(line);
+                        out.push_str("\r\n");
+                    }
+                }
+            } else {
+                let replaced = match slot {
+                    WidgetColorSlot::Primary => {
+                        if key == "FontColor"
+                            && (section.contains("time")
+                                || section.contains("title")
+                                || section.contains("val"))
+                        {
+                            Some(format!("FontColor={val_str}"))
+                        } else if key == "TextColor" || key == "VoiceColor" {
+                            Some(format!("{key}={val_str}"))
+                        } else {
+                            None
+                        }
+                    }
+                    WidgetColorSlot::Secondary => {
+                        if key == "FontColor"
+                            && (section.contains("date")
+                                || section.contains("artist")
+                                || section.contains("header")
+                                || section.contains("label")
+                                || section.contains("net")
+                                || section.contains("up"))
+                        {
+                            Some(format!("FontColor={val_str}"))
+                        } else if matches!(key, "SubColor" | "LabelColor" | "OthersColor") {
+                            Some(format!("{key}={val_str}"))
+                        } else {
+                            None
+                        }
+                    }
+                    WidgetColorSlot::Accent => {
+                        if key == "FontColor"
+                            && (section.contains("bat")
+                                || section.contains("tag")
+                                || section.contains("sec")
+                                || section.contains("status"))
+                        {
+                            Some(format!("FontColor={val_str}"))
+                        } else if matches!(key, "BarColor" | "LineColor" | "BassColor")
+                            || (matches!(key, "FillColor" | "HoverColor")
+                                && section.contains("play"))
+                        {
+                            Some(format!("{key}={val_str}"))
+                        } else {
+                            None
+                        }
+                    }
+                    WidgetColorSlot::Background | WidgetColorSlot::Border => None,
+                };
+                if let Some(new_line) = replaced {
+                    out.push_str(&new_line);
+                } else {
+                    out.push_str(line);
+                }
+                out.push_str("\r\n");
+            }
+        } else {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+/// Encode a `ThumbImage` (top-down premultiplied BGRA) into a standard 32-bit BMP byte buffer
+/// suitable for serving over HTTP (`image/bmp`) with zero external crates.
+pub fn encode_thumb_as_bmp(thumb: &ThumbImage) -> Vec<u8> {
+    let w = thumb.width;
+    let h = thumb.height;
+    let pixel_bytes = (w as usize) * (h as usize) * 4;
+    let file_size = 54u32 + pixel_bytes as u32;
+    let mut buf = Vec::with_capacity(file_size as usize);
+    // BITMAPFILEHEADER (14 bytes)
+    buf.extend_from_slice(b"BM");
+    buf.extend_from_slice(&file_size.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&54u32.to_le_bytes());
+    // BITMAPINFOHEADER (40 bytes) — negative height = top-down BGRA
+    buf.extend_from_slice(&40u32.to_le_bytes());
+    buf.extend_from_slice(&(w as i32).to_le_bytes());
+    buf.extend_from_slice(&(-(h as i32)).to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&32u16.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    buf.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    buf.extend_from_slice(&2835i32.to_le_bytes());
+    buf.extend_from_slice(&2835i32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    // Un-premultiply alpha for crisp browser <img> rendering
+    for px in thumb.pbgra.as_chunks::<4>().0 {
+        let a = px[3];
+        if a == 0 {
+            buf.extend_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            buf.extend_from_slice(px);
+        } else {
+            let af = 255.0 / (a as f32);
+            buf.push(((px[0] as f32 * af).min(255.0)) as u8);
+            buf.push(((px[1] as f32 * af).min(255.0)) as u8);
+            buf.push(((px[2] as f32 * af).min(255.0)) as u8);
+            buf.push(a);
+        }
+    }
+    buf
+}
+
 /// Returns true if `filename` is one of the built-in bundled HLSL shaders.
 pub fn is_builtin_shader(filename: &str) -> bool {
     matches!(
@@ -1717,6 +2008,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn per_element_widget_color_slots_update_independently() {
+        let v = WIDGET_VARIANTS.iter().find(|v| v.id == "clock-cozy").unwrap();
+        let (_, ini) = build_widget_variant_ini(v, WidgetSize::Medium, 10, 20, None).unwrap();
+        let ini2 = apply_widget_color_slot_to_ini(&ini, WidgetColorSlot::Primary, [255, 80, 40, 255]);
+        let ini3 = apply_widget_color_slot_to_ini(&ini2, WidgetColorSlot::Secondary, [40, 200, 255, 220]);
+        let ini4 = apply_widget_color_slot_to_ini(&ini3, WidgetColorSlot::Background, [12, 16, 28, 180]);
+        let ini5 = apply_widget_color_slot_to_ini(&ini4, WidgetColorSlot::Border, [255, 255, 255, 90]);
+        let c = read_widget_colors_from_ini(&ini5);
+        assert_eq!(c.primary, [255, 80, 40, 255]);
+        assert_eq!(c.secondary, [40, 200, 255, 220]);
+        assert_eq!(c.background, [12, 16, 28, 180]);
+        assert_eq!(c.border, [255, 255, 255, 90]);
     }
 
     #[test]

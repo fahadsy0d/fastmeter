@@ -77,6 +77,7 @@ pub const WM_OPEN_CONTROL_CENTER: UINT = WM_APP + 2;
 pub const WM_UPDATE_NOTIFY: UINT = WM_APP + 3;
 pub const WM_RELOAD_SKINS: UINT = WM_APP + 4;
 pub const WM_THUMB_READY: UINT = WM_APP + 5;
+pub const WM_STUDIO_CMD: UINT = WM_APP + 6;
 pub const VK_ESCAPE: WPARAM = 0x1B;
 pub const VK_MENU: i32 = 0x12;
 pub const SPI_GETWORKAREA: UINT = 0x0030;
