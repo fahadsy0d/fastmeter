@@ -49,6 +49,8 @@ const TIMER_POST_BOOT_REFRESH: usize = 2;
 const TIMER_MEDIA_NUDGE: usize = 3;
 const TIMER_AUTO_UPDATE_INIT: usize = 4;
 const TIMER_AUTO_UPDATE_PERIODIC: usize = 5;
+const TIMER_POST_BOOT_TRIM: usize = 6;
+const TIMER_STUDIO_IDLE_CHECK: usize = 7;
 
 const HOTKEY_PEEK: i32 = 1;
 const HOTKEY_TOGGLE_HIDE: i32 = 2;
@@ -709,6 +711,10 @@ impl AppState {
             self.sampler.boot_ms = self.boot_ms;
         }
 
+        if !is_initial_boot {
+            self.refresh_glass_backdrop();
+        }
+
         // First immediate paint so widgets appear right away!
         let mut measure_ticks = 0i64;
         let mut render_ticks = 0i64;
@@ -809,6 +815,7 @@ impl AppState {
             unsafe {
                 SetTimer(self.tray_hwnd, TIMER_AUTO_UPDATE_INIT, 5500, ptr::null());
                 SetTimer(self.tray_hwnd, TIMER_AUTO_UPDATE_PERIODIC, 14_400_000, ptr::null());
+                SetTimer(self.tray_hwnd, TIMER_POST_BOOT_TRIM, 2500, ptr::null());
             }
         }
     }
@@ -870,8 +877,42 @@ impl AppState {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
     }
 
+    fn has_translucent_widgets(&self) -> bool {
+        self.widgets.iter().any(|w| {
+            let a = w.skin.background_color.alpha();
+            a > 0 && a <= 218
+        })
+    }
+
+    /// Release transient Studio / Control Center caches & trim unused OS working-set pages.
+    pub fn trim_memory_caches(&mut self) {
+        self.widget_previews.clear();
+        self.widget_previews.shrink_to_fit();
+        self.color_wheel_thumb = None;
+        let studio_active = self.studio.as_ref().is_some_and(|s| s.is_open());
+        if !studio_active && self.control_center.is_none() {
+            self.thumb_cache.clear();
+            if let Some(ref s) = self.studio {
+                s.clear_preview_caches();
+            }
+        }
+        let need_glass = self.has_translucent_widgets();
+        if !need_glass {
+            self.glass_backdrop = None;
+            self.glass_backdrop_key.clear();
+        }
+        self.render_cache.trim_caches(!need_glass);
+        trim_process_working_set();
+    }
+
     /// Refresh the compact blurred wallpaper backdrop used for real Frosted Glass refraction.
     pub fn refresh_glass_backdrop(&mut self) {
+        if !self.has_translucent_widgets() {
+            self.glass_backdrop = None;
+            self.glass_backdrop_key.clear();
+            self.render_cache.trim_caches(true);
+            return;
+        }
         let (mon_rc, _) = query_monitor_rects_for_point(POINT { x: 0, y: 0 });
         let wp_enabled = self.wallpaper.as_ref().is_some_and(|w| w.config.enabled);
         if wp_enabled {
@@ -883,7 +924,7 @@ impl AppState {
             if active.to_ascii_lowercase().ends_with(".hlsl") {
                 let key = format!("shader:{active}");
                 if self.glass_backdrop_key != key {
-                    let raw = render_shader_thumb(&active, 240, 135);
+                    let raw = render_shader_thumb(&active, 160, 90);
                     self.glass_backdrop = Some(GlassBackdrop::from_image(&key, &raw, mon_rc));
                     self.glass_backdrop_key = key;
                 }
@@ -909,7 +950,7 @@ impl AppState {
         }
         let static_key = "win:static";
         if self.glass_backdrop_key != static_key {
-            if let Some(raw) = load_windows_desktop_wallpaper_thumb(240, 135) {
+            if let Some(raw) = load_windows_desktop_wallpaper_thumb(160, 90) {
                 self.glass_backdrop = Some(GlassBackdrop::from_image(static_key, &raw, mon_rc));
                 self.glass_backdrop_key = static_key.to_string();
             }
@@ -1540,22 +1581,11 @@ impl AppState {
         self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
 
         // Prefer the on-demand Edge App Mode FastMeter Studio UI (0 MB RAM when closed).
+        // Widget thumbnails are rendered lazily on demand by StudioServer — zero upfront RAM spike!
         if self.studio.is_none() {
             self.studio = StudioServer::start(self.tray_hwnd);
         }
         if self.studio.is_some() {
-            if self.widget_previews.is_empty() {
-                for v in WIDGET_VARIANTS {
-                    for sz in WidgetSize::ALL {
-                        if let Some(img) =
-                            render_widget_variant_preview(v, sz, None, &mut self.render_cache)
-                        {
-                            self.widget_previews
-                                .insert(format!("{}:{}", v.id, sz.label()), img);
-                        }
-                    }
-                }
-            }
             self.thumb_cache.ensure_for_files(
                 &self.wallpapers_dir,
                 &self.wallpaper_files,
@@ -1565,6 +1595,11 @@ impl AppState {
             self.sync_studio_state();
             if let Some(ref studio) = self.studio {
                 if studio.launch_edge_app() {
+                    if self.tray_hwnd != 0 {
+                        unsafe {
+                            SetTimer(self.tray_hwnd, TIMER_STUDIO_IDLE_CHECK, 10_000, ptr::null());
+                        }
+                    }
                     return;
                 }
             }
@@ -1674,7 +1709,6 @@ impl AppState {
         };
         let wp_thumbs = self.thumb_cache.snapshot();
         studio.sync_wp_thumbs(&wp_thumbs);
-        studio.sync_widget_thumbs(&self.widget_previews);
 
         self.studio_revision = self.studio_revision.wrapping_add(1);
         let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
@@ -2141,12 +2175,13 @@ impl AppState {
                 StudioCommand::InstallUpdate => self.handle_cc_action(CcAction::InstallUpdate),
                 StudioCommand::StudioClosed => {
                     self.studio_arrange_mode = false;
-                    self.widget_previews.clear();
-                    self.widget_previews.shrink_to_fit();
                     if let Some(ref s) = self.studio {
                         s.set_open(false);
-                        s.clear_preview_caches();
                     }
+                    if self.tray_hwnd != 0 {
+                        unsafe { KillTimer(self.tray_hwnd, TIMER_STUDIO_IDLE_CHECK) };
+                    }
+                    self.trim_memory_caches();
                 }
             }
         }
@@ -2162,6 +2197,7 @@ impl AppState {
                 DestroyWindow(cc.hwnd);
             }
         }
+        self.trim_memory_caches();
     }
 
     fn palette_for_wallpaper(&self, name: &str) -> Option<WallpaperPalette> {
@@ -2195,8 +2231,8 @@ impl AppState {
             wp.config.enabled = preset.wallpaper_enabled;
             wp.sync_config();
         }
-        self.refresh_glass_backdrop();
         self.reload_skins(false);
+        self.trim_memory_caches();
     }
 
     pub fn cycle_next_preset(&mut self) {
@@ -2375,8 +2411,8 @@ impl AppState {
                     if let Some(ref mut wp) = self.wallpaper {
                         wp.set_active(look.wallpaper);
                     }
-                    self.refresh_glass_backdrop();
                     self.reload_skins(false);
+                    self.trim_memory_caches();
                 }
             }
             CcAction::ApplyFont(face) => {
@@ -2920,6 +2956,29 @@ unsafe extern "system" fn tray_wnd_proc(
             return 0;
         } else if msg == WM_TIMER && wparam == TIMER_AUTO_UPDATE_PERIODIC {
             unsafe { (*app_ptr).trigger_background_update_check() };
+            return 0;
+        } else if msg == WM_TIMER && wparam == TIMER_POST_BOOT_TRIM {
+            unsafe {
+                KillTimer(hwnd, TIMER_POST_BOOT_TRIM);
+                (*app_ptr).trim_memory_caches();
+            }
+            return 0;
+        } else if msg == WM_TIMER && wparam == TIMER_STUDIO_IDLE_CHECK {
+            unsafe {
+                let app = &mut *app_ptr;
+                if app
+                    .studio
+                    .as_ref()
+                    .is_some_and(|s| s.is_idle_past(12_000))
+                {
+                    if let Some(ref s) = app.studio {
+                        s.set_open(false);
+                    }
+                    app.studio_arrange_mode = false;
+                    KillTimer(hwnd, TIMER_STUDIO_IDLE_CHECK);
+                    app.trim_memory_caches();
+                }
+            }
             return 0;
         } else if msg == WM_TIMER && wparam == TIMER_POST_BOOT_REFRESH {
             unsafe {

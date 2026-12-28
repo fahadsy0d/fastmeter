@@ -29,6 +29,13 @@ impl RenderCache {
         }
         self.d2d.as_mut()
     }
+
+    /// Release cached thumbnails & surplus DirectWrite text formats to keep idle RAM minimal.
+    pub fn trim_caches(&mut self, drop_backdrop: bool) {
+        if let Some(ref mut eng) = self.d2d {
+            eng.trim_caches(drop_backdrop);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments, dead_code)]

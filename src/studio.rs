@@ -2,16 +2,18 @@
 //! token) driving a chromeless Windows Edge App Mode (`--app=`) UI. Zero external crates,
 //! zero DLLs, and 0 MB browser RAM when the Studio window is closed.
 
+use crate::renderer::RenderCache;
 use crate::styles::{
-    encode_thumb_as_bmp, ThumbImage, WidgetColorSlot, WidgetSize, BUNDLED_FONT_BYTES,
+    encode_thumb_as_bmp, render_widget_variant_preview_scaled, ThumbImage, WidgetColorSlot,
+    WidgetSize, BUNDLED_FONT_BYTES, WIDGET_VARIANTS,
 };
 use crate::win32::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -110,8 +112,12 @@ pub struct StudioServer {
     state_json: Arc<Mutex<String>>,
     wp_bmps: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     widget_bmps: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    widget_bmp_order: Arc<Mutex<VecDeque<String>>>,
     cmd_rx: Receiver<StudioCommand>,
     studio_open: Arc<AtomicBool>,
+    last_activity_ms: Arc<AtomicU64>,
+    drop_d2d_req: Arc<AtomicBool>,
+    has_thread_d2d: Arc<AtomicBool>,
 }
 
 impl StudioServer {
@@ -133,19 +139,33 @@ impl StudioServer {
         let wp_bmps: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
         let widget_bmps: Arc<Mutex<HashMap<String, Vec<u8>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let widget_bmp_order: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
         let studio_open = Arc::new(AtomicBool::new(false));
+        let last_activity_ms = Arc::new(AtomicU64::new(unsafe { GetTickCount64() }));
+        let drop_d2d_req = Arc::new(AtomicBool::new(false));
+        let has_thread_d2d = Arc::new(AtomicBool::new(false));
         let (cmd_tx, cmd_rx) = mpsc::channel::<StudioCommand>();
 
         let t_token = token.clone();
         let t_state = Arc::clone(&state_json);
         let t_wp = Arc::clone(&wp_bmps);
         let t_wd = Arc::clone(&widget_bmps);
+        let t_wdo = Arc::clone(&widget_bmp_order);
         let t_open = Arc::clone(&studio_open);
+        let t_act = Arc::clone(&last_activity_ms);
+        let t_drop = Arc::clone(&drop_d2d_req);
+        let t_has = Arc::clone(&has_thread_d2d);
 
         let _ = std::thread::Builder::new()
             .name("FastMeterStudio".to_string())
             .spawn(move || {
+                let mut local_render: Option<RenderCache> = None;
                 for stream in listener.incoming().flatten() {
+                    if t_drop.swap(false, Ordering::AcqRel) {
+                        local_render = None;
+                        t_has.store(false, Ordering::Relaxed);
+                    }
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                     handle_connection(
@@ -154,7 +174,11 @@ impl StudioServer {
                         &t_state,
                         &t_wp,
                         &t_wd,
+                        &t_wdo,
                         &t_open,
+                        &t_act,
+                        &mut local_render,
+                        &t_has,
                         &cmd_tx,
                         tray_hwnd,
                     );
@@ -167,8 +191,12 @@ impl StudioServer {
             state_json,
             wp_bmps,
             widget_bmps,
+            widget_bmp_order,
             cmd_rx,
             studio_open,
+            last_activity_ms,
+            drop_d2d_req,
+            has_thread_d2d,
         })
     }
 
@@ -178,6 +206,20 @@ impl StudioServer {
 
     pub fn set_open(&self, open: bool) {
         self.studio_open.store(open, Ordering::Relaxed);
+        if open {
+            self.last_activity_ms
+                .store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+        }
+    }
+
+    /// Returns true if Studio was marked open but has stopped polling for more than `threshold_ms`.
+    pub fn is_idle_past(&self, threshold_ms: u64) -> bool {
+        if !self.studio_open.load(Ordering::Relaxed) {
+            return false;
+        }
+        let now = unsafe { GetTickCount64() };
+        let last = self.last_activity_ms.load(Ordering::Relaxed);
+        now.saturating_sub(last) >= threshold_ms
     }
 
     pub fn update_state_json(&self, json: String) {
@@ -197,21 +239,24 @@ impl StudioServer {
         }
     }
 
-    pub fn sync_widget_thumbs(&self, thumbs: &HashMap<String, Arc<ThumbImage>>) {
-        let Ok(mut cache) = self.widget_bmps.lock() else {
-            return;
-        };
-        for (id, img) in thumbs {
-            if !cache.contains_key(id) {
-                cache.insert(id.clone(), encode_thumb_as_bmp(img));
-            }
-        }
-    }
-
+    /// Release all Studio BMP preview caches and ask the worker thread to drop its temporary D2D engine.
     pub fn clear_preview_caches(&self) {
         if let Ok(mut cache) = self.widget_bmps.lock() {
             cache.clear();
             cache.shrink_to_fit();
+        }
+        if let Ok(mut order) = self.widget_bmp_order.lock() {
+            order.clear();
+            order.shrink_to_fit();
+        }
+        if let Ok(mut wp) = self.wp_bmps.lock() {
+            wp.clear();
+            wp.shrink_to_fit();
+        }
+        if self.has_thread_d2d.load(Ordering::Relaxed) {
+            self.drop_d2d_req.store(true, Ordering::Release);
+            // Send a single zero-byte loopback nudge so the Studio thread wakes once and drops its D2D engine.
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
         }
     }
 
@@ -244,7 +289,7 @@ impl StudioServer {
             .spawn()
             .is_ok();
         if ok {
-            self.studio_open.store(true, Ordering::Relaxed);
+            self.set_open(true);
         }
         ok
     }
@@ -289,7 +334,11 @@ fn handle_connection(
     state_json: &Arc<Mutex<String>>,
     wp_bmps: &Arc<Mutex<HashMap<String, Vec<u8>>>>,
     widget_bmps: &Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    widget_bmp_order: &Arc<Mutex<VecDeque<String>>>,
     studio_open: &Arc<AtomicBool>,
+    last_activity_ms: &Arc<AtomicU64>,
+    local_render: &mut Option<RenderCache>,
+    has_thread_d2d: &Arc<AtomicBool>,
     cmd_tx: &Sender<StudioCommand>,
     tray_hwnd: HWND,
 ) {
@@ -346,6 +395,10 @@ fn handle_connection(
         return;
     }
 
+    if path != "/api/close" {
+        last_activity_ms.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+    }
+
     match (method, path) {
         ("GET", "/") => {
             studio_open.store(true, Ordering::Relaxed);
@@ -399,11 +452,33 @@ fn handle_connection(
                 .and_then(|s| WidgetSize::from_code(s))
                 .unwrap_or(WidgetSize::Medium);
             let key = format!("{id}:{}", sz.label());
-            let bytes = widget_bmps.lock().ok().and_then(|g| {
-                g.get(&key)
-                    .or_else(|| g.get(&format!("{id}:M")))
-                    .cloned()
-            });
+            let cached = widget_bmps.lock().ok().and_then(|g| g.get(&key).cloned());
+            let bytes = if let Some(b) = cached {
+                Some(b)
+            } else if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == id) {
+                let rc = local_render.get_or_insert_with(RenderCache::default);
+                has_thread_d2d.store(true, Ordering::Relaxed);
+                let img = render_widget_variant_preview_scaled(v, sz, 0.72, None, rc);
+                img.map(|im| {
+                    let bmp = encode_thumb_as_bmp(&im);
+                    if let (Ok(mut map), Ok(mut order)) =
+                        (widget_bmps.lock(), widget_bmp_order.lock())
+                    {
+                        while map.len() >= 32 {
+                            if let Some(old) = order.pop_front() {
+                                map.remove(&old);
+                            } else {
+                                break;
+                            }
+                        }
+                        map.insert(key.clone(), bmp.clone());
+                        order.push_back(key);
+                    }
+                    bmp
+                })
+            } else {
+                None
+            };
             if let Some(b) = bytes {
                 write_response(&mut stream, "200 OK", "image/bmp", &b);
             } else {
@@ -412,6 +487,8 @@ fn handle_connection(
         }
         ("POST", "/api/close") => {
             studio_open.store(false, Ordering::Relaxed);
+            *local_render = None;
+            has_thread_d2d.store(false, Ordering::Relaxed);
             let _ = cmd_tx.send(StudioCommand::StudioClosed);
             if tray_hwnd != 0 {
                 unsafe { PostMessageW(tray_hwnd, WM_STUDIO_CMD, 0, 0) };

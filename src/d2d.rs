@@ -892,6 +892,24 @@ impl D2dEngine {
         self.custom_fonts.is_some()
     }
 
+    /// Free transient Control Center / Studio thumbnail bitmaps and trim cached text formats.
+    pub fn trim_caches(&mut self, drop_backdrop: bool) {
+        self.thumb_bmps.clear();
+        self.thumb_bmps.shrink_to_fit();
+        if drop_backdrop {
+            self.backdrop_bmp = None;
+        }
+        while self.text_formats.len() > 32 {
+            if let Some(oldest) = self.format_order.pop_front() {
+                self.text_formats.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.text_formats.shrink_to_fit();
+        self.format_order.shrink_to_fit();
+    }
+
     /// Upload/retrieve cached `ID2D1Bitmap` for a live blurred wallpaper backdrop.
     pub fn get_backdrop_bitmap(
         &mut self,
@@ -944,7 +962,7 @@ impl D2dEngine {
                 return Some((bmp.as_ptr(), thumb.width, thumb.height));
             }
         }
-        if self.thumb_bmps.len() >= 192 {
+        if self.thumb_bmps.len() >= 48 {
             self.thumb_bmps.clear();
         }
         let bmp = unsafe {
@@ -1079,7 +1097,7 @@ impl D2dEngine {
             None
         };
 
-        if self.text_formats.len() >= 192 {
+        if self.text_formats.len() >= 64 {
             if let Some(oldest) = self.format_order.pop_front() {
                 self.text_formats.remove(&oldest);
             }

@@ -615,6 +615,11 @@ unsafe extern "system" {
         ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS,
         cb: DWORD,
     ) -> BOOL;
+    pub fn SetProcessWorkingSetSize(
+        hProcess: isize,
+        dwMinimumWorkingSetSize: usize,
+        dwMaximumWorkingSetSize: usize,
+    ) -> BOOL;
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> isize;
     pub fn GlobalLock(hMem: isize) -> *mut c_void;
     pub fn GlobalUnlock(hMem: isize) -> BOOL;
@@ -1597,6 +1602,14 @@ unsafe extern "system" {
         nReceiveTimeout: i32,
     ) -> BOOL;
     pub fn WinHttpCloseHandle(hInternet: isize) -> BOOL;
+}
+
+/// Ask Windows to trim unused initialization and freed heap pages from the process working set.
+pub fn trim_process_working_set() {
+    unsafe {
+        let proc = GetCurrentProcess();
+        let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+    }
 }
 
 /// Convert a Rust `&str` to a null-terminated UTF-16 `Vec<u16>`.

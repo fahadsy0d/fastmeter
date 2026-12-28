@@ -61,6 +61,7 @@ pub enum WidgetSize {
 }
 
 impl WidgetSize {
+    #[allow(dead_code)]
     pub const ALL: [WidgetSize; 4] = [
         Self::Small,
         Self::Medium,
@@ -1313,11 +1314,22 @@ pub fn build_widget_variant_ini(
     Some((skin_name, final_ini))
 }
 
-/// Render an authentic, live-GDI+ preview thumbnail of any `WidgetVariant` at any `WidgetSize`
-/// using the exact same `renderer::render_skin` pipeline that paints widgets on the desktop.
+/// Render an authentic Direct2D preview thumbnail of any `WidgetVariant` at any `WidgetSize`
+/// using the exact same `renderer::render_skin_with_backdrop` pipeline that paints desktop widgets.
 pub fn render_widget_variant_preview(
     variant: &WidgetVariant,
     size: WidgetSize,
+    palette: Option<&WallpaperPalette>,
+    cache: &mut crate::renderer::RenderCache,
+) -> Option<Arc<ThumbImage>> {
+    render_widget_variant_preview_scaled(variant, size, 1.0, palette, cache)
+}
+
+/// Scaled variant of `render_widget_variant_preview` for compact, low-memory Studio gallery cards.
+pub fn render_widget_variant_preview_scaled(
+    variant: &WidgetVariant,
+    size: WidgetSize,
+    preview_scale: f32,
     palette: Option<&WallpaperPalette>,
     cache: &mut crate::renderer::RenderCache,
 ) -> Option<Arc<ThumbImage>> {
@@ -1326,10 +1338,11 @@ pub fn render_widget_variant_preview(
     use crate::media::MediaState;
     use crate::metrics::MeasureSample;
 
+    let sc = preview_scale.clamp(0.4, 1.5);
     let (skin_name, ini) = build_widget_variant_ini(variant, size, 0, 0, 1.0, palette)?;
     let skin = crate::ini::parse_skin_ini(skin_name, Path::new("preview.ini"), &ini);
-    let w = skin.width.max(1);
-    let h = skin.height.max(1);
+    let w = ((skin.width as f32) * sc).round().max(1.0) as i32;
+    let h = ((skin.height as f32) * sc).round().max(1.0) as i32;
     let mut surface = LayeredSurface::new(w, h)?;
 
     // Realistic sample values so every clock/media/system/device preview looks alive
@@ -1430,7 +1443,7 @@ pub fn render_widget_variant_preview(
         &media,
         &audio,
         None,
-        1.0,
+        sc,
         preview_backdrop.as_ref().map(|(b, rc)| (b, *rc)),
         cache,
     );
@@ -1610,6 +1623,18 @@ impl ThumbCache {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Drop all cached wallpaper thumbnails when Studio / Control Center closes.
+    pub fn clear(&self) {
+        if let Ok(mut g) = self.thumbs.lock() {
+            g.clear();
+            g.shrink_to_fit();
+        }
+        if let Ok(mut p) = self.pending.lock() {
+            p.clear();
+            p.shrink_to_fit();
+        }
     }
 
     /// Queue background thumbnail generation for any wallpaper filenames not yet cached.
