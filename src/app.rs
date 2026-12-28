@@ -15,7 +15,10 @@ use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
 use crate::renderer::{render_skin, RenderCache};
 use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
-use crate::styles::{build_look_skins, pick_wallpaper_file, ThumbCache, DESKTOP_LOOKS};
+use crate::styles::{
+    build_look_skins, build_widget_variant_ini, pick_wallpaper_file, StyleTag, ThumbCache,
+    WidgetCategory, WidgetSize, DESKTOP_LOOKS, WIDGET_VARIANTS,
+};
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
 use crate::win32::*;
@@ -109,6 +112,10 @@ pub struct AppState {
     pub wallpaper_files: Vec<String>,
     pub thumb_cache: ThumbCache,
     pub active_look: Option<String>,
+    pub widget_category: WidgetCategory,
+    pub widget_size: WidgetSize,
+    pub widget_tag: StyleTag,
+    pub active_variants: HashMap<String, String>,
     pub widgets: Vec<Box<WidgetInstance>>,
     pub sampler: SystemSampler,
     pub need_cpu: bool,
@@ -164,6 +171,10 @@ impl AppState {
             wallpaper_files: Vec::new(),
             thumb_cache: ThumbCache::new(),
             active_look: None,
+            widget_category: WidgetCategory::Clock,
+            widget_size: WidgetSize::Medium,
+            widget_tag: StyleTag::All,
+            active_variants: HashMap::new(),
             widgets: Vec::new(),
             sampler: SystemSampler::new(0.0),
             need_cpu: false,
@@ -1480,6 +1491,10 @@ impl AppState {
             wp_thumbs: &wp_thumbs,
             active_look: self.active_look.as_deref(),
             active_font,
+            widget_category: self.widget_category,
+            widget_size: self.widget_size,
+            widget_tag: self.widget_tag,
+            active_variants: &self.active_variants,
             logon_task_enabled: self.cached_logon_task,
             reg_startup_enabled: self.cached_reg_autostart,
             hotkey_failures: &self.hotkey_failures,
@@ -1608,6 +1623,67 @@ impl AppState {
                     wp.set_active(&name);
                 }
             }
+            CcAction::SelectWidgetCategory(cat) => {
+                self.widget_category = cat;
+                if let Some(ref mut cc) = self.control_center {
+                    cc.scroll_y = 0.0;
+                    cc.hovered_idx = None;
+                }
+            }
+            CcAction::SelectWidgetSize(sz) => {
+                self.widget_size = sz;
+                // If a specific category is selected, resize that active widget immediately!
+                if let Some(target_skin) = self.widget_category.skin_name() {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(target_skin))
+                    {
+                        let scale = (sz.pct() as f32) / 100.0;
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Scale", format!("{scale:.2}"))],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+            }
+            CcAction::SelectWidgetTag(tag) => {
+                self.widget_tag = tag;
+                if let Some(ref mut cc) = self.control_center {
+                    cc.scroll_y = 0.0;
+                    cc.hovered_idx = None;
+                }
+            }
+            CcAction::ApplyWidgetVariant(variant_id) => {
+                if let Some(variant) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
+                    let target_name = variant.category.skin_name().unwrap_or("Clock");
+                    let (cur_x, cur_y) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(target_name))
+                        .map(|s| (s.x, s.y))
+                        .unwrap_or((40, 40));
+                    if let Some((skin_name, content)) =
+                        build_widget_variant_ini(variant, self.widget_size, cur_x, cur_y)
+                    {
+                        let skin_dir = self.skins_dir.join(skin_name);
+                        let _ = std::fs::create_dir_all(&skin_dir);
+                        let ini_path = skin_dir.join(format!("{skin_name}.ini"));
+                        let tmp_path = skin_dir.join(format!("{skin_name}.ini.tmp"));
+                        if std::fs::write(&tmp_path, content.as_bytes()).is_ok() {
+                            if std::fs::rename(&tmp_path, &ini_path).is_err() {
+                                let _ = std::fs::write(&ini_path, content.as_bytes());
+                                let _ = std::fs::remove_file(&tmp_path);
+                            }
+                        }
+                        self.active_variants
+                            .insert(skin_name.to_string(), variant.id.to_string());
+                        self.active_look = None;
+                        self.reload_skins(false);
+                    }
+                }
+            }
             CcAction::ToggleLockAll => self.global_locked = !self.global_locked,
             CcAction::CycleGridSnap => self.cycle_grid_snap(),
             CcAction::AutoAlignWidgets => self.auto_align_widgets(),
@@ -1630,19 +1706,6 @@ impl AppState {
                         &skin.path,
                         &[("ClickThrough", new_val.to_string())],
                     );
-                    self.reload_skins(false);
-                }
-            }
-            CcAction::SetSkinScale(idx, pct) => {
-                if let Some(skin) = self.all_skins.get(idx) {
-                    let scale_str = match pct {
-                        85 => "0.85",
-                        115 => "1.15",
-                        130 => "1.30",
-                        _ => "1.0",
-                    };
-                    let _ =
-                        update_widget_keys_in_ini(&skin.path, &[("Scale", scale_str.to_string())]);
                     self.reload_skins(false);
                 }
             }

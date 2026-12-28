@@ -31,6 +31,412 @@ pub const FONT_CHOICES: &[(&str, &str)] = &[
     ("Segoe UI", "Segoe UI"),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetCategory {
+    All,
+    Clock,
+    Media,
+    System,
+    Devices,
+}
+
+impl WidgetCategory {
+    pub fn skin_name(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Clock => Some("Clock"),
+            Self::Media => Some("Media"),
+            Self::System => Some("System"),
+            Self::Devices => Some("Devices"),
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::Clock => "CLOCK",
+            Self::Media => "MEDIA",
+            Self::System => "SYSTEM",
+            Self::Devices => "DEVICES",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetSize {
+    Small,
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl WidgetSize {
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.85,
+            Self::Medium => 1.00,
+            Self::Large => 1.15,
+            Self::ExtraLarge => 1.30,
+        }
+    }
+
+    pub fn pct(self) -> u32 {
+        match self {
+            Self::Small => 85,
+            Self::Medium => 100,
+            Self::Large => 115,
+            Self::ExtraLarge => 130,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "S",
+            Self::Medium => "M",
+            Self::Large => "L",
+            Self::ExtraLarge => "XL",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StyleTag {
+    All,
+    Zen,
+    Glass,
+    Cozy,
+    Noir,
+    Space,
+    Cyber,
+    Work,
+}
+
+impl StyleTag {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Zen => "Zen",
+            Self::Glass => "Glass",
+            Self::Cozy => "Cozy",
+            Self::Noir => "Noir",
+            Self::Space => "Space",
+            Self::Cyber => "Cyber",
+            Self::Work => "Work",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WidgetVariant {
+    pub id: &'static str,
+    pub category: WidgetCategory,
+    pub tag: StyleTag,
+    pub look_id: &'static str,
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub preview_bg: Color,
+    pub preview_border: Color,
+    pub preview_accent: Color,
+}
+
+/// Mix-and-match gallery of individual widget variants across categories and style tags.
+pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
+    // --- CLOCKS ---
+    WidgetVariant {
+        id: "clock-zen",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Zen,
+        look_id: "zen-minimal",
+        name: "Zen Editorial",
+        subtitle: "Borderless 50pt Outfit • Time + Date",
+        preview_bg: Color::from_rgba(235, 230, 220, 255),
+        preview_border: Color::from_rgba(145, 136, 124, 140),
+        preview_accent: Color::from_rgba(38, 36, 34, 255),
+    },
+    WidgetVariant {
+        id: "clock-glass",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Glass,
+        look_id: "frosted-glass",
+        name: "Frosted Glass",
+        subtitle: "Translucent iOS card • Plus Jakarta",
+        preview_bg: Color::from_rgba(99, 102, 241, 180),
+        preview_border: Color::from_rgba(255, 255, 255, 180),
+        preview_accent: Color::from_rgba(125, 211, 252, 255),
+    },
+    WidgetVariant {
+        id: "clock-cozy",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Cozy,
+        look_id: "cozy-lofi",
+        name: "Cozy Cream",
+        subtitle: "Warm parchment + battery • Figtree",
+        preview_bg: Color::from_rgba(252, 243, 225, 255),
+        preview_border: Color::from_rgba(180, 130, 85, 180),
+        preview_accent: Color::from_rgba(194, 95, 46, 255),
+    },
+    WidgetVariant {
+        id: "clock-noir",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Noir,
+        look_id: "stealth-noir",
+        name: "Stealth Mono",
+        subtitle: "Borderless mono • JetBrains Mono",
+        preview_bg: Color::from_rgba(16, 18, 22, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 90),
+        preview_accent: Color::from_rgba(248, 250, 252, 255),
+    },
+    WidgetVariant {
+        id: "clock-space",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Space,
+        look_id: "ambient-space",
+        name: "Ambient Sky",
+        subtitle: "Right-aligned floating • Outfit",
+        preview_bg: Color::from_rgba(22, 28, 52, 255),
+        preview_border: Color::from_rgba(167, 139, 250, 130),
+        preview_accent: Color::from_rgba(196, 181, 253, 255),
+    },
+    WidgetVariant {
+        id: "clock-cyber",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Cyber,
+        look_id: "cyberpunk-hud",
+        name: "Cyber HUD",
+        subtitle: "Seconds + uptime • JetBrains Mono",
+        preview_bg: Color::from_rgba(6, 12, 24, 255),
+        preview_border: Color::from_rgba(34, 211, 238, 200),
+        preview_accent: Color::from_rgba(34, 211, 238, 255),
+    },
+    WidgetVariant {
+        id: "clock-work",
+        category: WidgetCategory::Clock,
+        tag: StyleTag::Work,
+        look_id: "clean-workspace",
+        name: "Studio Slate",
+        subtitle: "Clean slate + battery • Jakarta",
+        preview_bg: Color::from_rgba(28, 34, 44, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 75),
+        preview_accent: Color::from_rgba(52, 211, 153, 255),
+    },
+    // --- MEDIA ---
+    WidgetVariant {
+        id: "media-zen",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Zen,
+        look_id: "zen-minimal",
+        name: "Ivory Micro Pill",
+        subtitle: "Slim 1-line floating pill • Outfit",
+        preview_bg: Color::from_rgba(245, 242, 236, 255),
+        preview_border: Color::from_rgba(145, 136, 124, 140),
+        preview_accent: Color::from_rgba(38, 36, 34, 255),
+    },
+    WidgetVariant {
+        id: "media-glass",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Glass,
+        look_id: "frosted-glass",
+        name: "Glass Player",
+        subtitle: "Cover art + frosted controls • Jakarta",
+        preview_bg: Color::from_rgba(99, 102, 241, 180),
+        preview_border: Color::from_rgba(255, 255, 255, 180),
+        preview_accent: Color::from_rgba(125, 211, 252, 255),
+    },
+    WidgetVariant {
+        id: "media-cozy",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Cozy,
+        look_id: "cozy-lofi",
+        name: "Cozy Cassette",
+        subtitle: "Tall vertical art + wave • Figtree",
+        preview_bg: Color::from_rgba(252, 243, 225, 255),
+        preview_border: Color::from_rgba(180, 130, 85, 180),
+        preview_accent: Color::from_rgba(194, 95, 46, 255),
+    },
+    WidgetVariant {
+        id: "media-noir",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Noir,
+        look_id: "stealth-noir",
+        name: "Noir Deck",
+        subtitle: "Sharp matte black • JetBrains Mono",
+        preview_bg: Color::from_rgba(12, 13, 17, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 95),
+        preview_accent: Color::from_rgba(226, 232, 240, 255),
+    },
+    WidgetVariant {
+        id: "media-space",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Space,
+        look_id: "ambient-space",
+        name: "Nebula Pill",
+        subtitle: "Translucent dark 1-line pill • Outfit",
+        preview_bg: Color::from_rgba(16, 22, 40, 255),
+        preview_border: Color::from_rgba(167, 139, 250, 140),
+        preview_accent: Color::from_rgba(196, 181, 253, 255),
+    },
+    WidgetVariant {
+        id: "media-cyber",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Cyber,
+        look_id: "cyberpunk-hud",
+        name: "Cyber EQ Deck",
+        subtitle: "BASS|VOICE|OTHERS wave • Mono",
+        preview_bg: Color::from_rgba(6, 12, 24, 255),
+        preview_border: Color::from_rgba(34, 211, 238, 200),
+        preview_accent: Color::from_rgba(34, 211, 238, 255),
+    },
+    WidgetVariant {
+        id: "media-work",
+        category: WidgetCategory::Media,
+        tag: StyleTag::Work,
+        look_id: "clean-workspace",
+        name: "Slate Player",
+        subtitle: "Compact studio card • Jakarta",
+        preview_bg: Color::from_rgba(28, 34, 44, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 75),
+        preview_accent: Color::from_rgba(52, 211, 153, 255),
+    },
+    // --- SYSTEM ---
+    WidgetVariant {
+        id: "system-glass",
+        category: WidgetCategory::System,
+        tag: StyleTag::Glass,
+        look_id: "frosted-glass",
+        name: "Frosted Stats",
+        subtitle: "CPU + RAM bars + Net • Jakarta",
+        preview_bg: Color::from_rgba(99, 102, 241, 180),
+        preview_border: Color::from_rgba(255, 255, 255, 180),
+        preview_accent: Color::from_rgba(125, 211, 252, 255),
+    },
+    WidgetVariant {
+        id: "system-noir",
+        category: WidgetCategory::System,
+        tag: StyleTag::Noir,
+        look_id: "stealth-noir",
+        name: "Noir Telemetry",
+        subtitle: "Sharp monochrome bars • Mono",
+        preview_bg: Color::from_rgba(12, 13, 17, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 95),
+        preview_accent: Color::from_rgba(226, 232, 240, 255),
+    },
+    WidgetVariant {
+        id: "system-cyber",
+        category: WidgetCategory::System,
+        tag: StyleTag::Cyber,
+        look_id: "cyberpunk-hud",
+        name: "Cyber Graph HUD",
+        subtitle: "Live CPU graph + RAM + Net • Mono",
+        preview_bg: Color::from_rgba(6, 12, 24, 255),
+        preview_border: Color::from_rgba(34, 211, 238, 200),
+        preview_accent: Color::from_rgba(34, 211, 238, 255),
+    },
+    WidgetVariant {
+        id: "system-work",
+        category: WidgetCategory::System,
+        tag: StyleTag::Work,
+        look_id: "clean-workspace",
+        name: "Workspace Monitor",
+        subtitle: "Calm slate bars + Wi-Fi • Jakarta",
+        preview_bg: Color::from_rgba(28, 34, 44, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 75),
+        preview_accent: Color::from_rgba(52, 211, 153, 255),
+    },
+    // --- DEVICES ---
+    WidgetVariant {
+        id: "devices-glass",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Glass,
+        look_id: "frosted-glass",
+        name: "Frosted Dials",
+        subtitle: "iOS battery rings • Plus Jakarta",
+        preview_bg: Color::from_rgba(99, 102, 241, 180),
+        preview_border: Color::from_rgba(255, 255, 255, 180),
+        preview_accent: Color::from_rgba(125, 211, 252, 255),
+    },
+    WidgetVariant {
+        id: "devices-cozy",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Cozy,
+        look_id: "cozy-lofi",
+        name: "Cream Dials",
+        subtitle: "Warm parchment rings • Figtree",
+        preview_bg: Color::from_rgba(252, 243, 225, 255),
+        preview_border: Color::from_rgba(180, 130, 85, 180),
+        preview_accent: Color::from_rgba(194, 95, 46, 255),
+    },
+    WidgetVariant {
+        id: "devices-noir",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Noir,
+        look_id: "stealth-noir",
+        name: "Stealth Rings",
+        subtitle: "Matte black mono dials • Mono",
+        preview_bg: Color::from_rgba(12, 13, 17, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 95),
+        preview_accent: Color::from_rgba(226, 232, 240, 255),
+    },
+    WidgetVariant {
+        id: "devices-cyber",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Cyber,
+        look_id: "cyberpunk-hud",
+        name: "Cyber Hardware",
+        subtitle: "Cyan tactical rings • Mono",
+        preview_bg: Color::from_rgba(6, 12, 24, 255),
+        preview_border: Color::from_rgba(34, 211, 238, 200),
+        preview_accent: Color::from_rgba(34, 211, 238, 255),
+    },
+    WidgetVariant {
+        id: "devices-work",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Work,
+        look_id: "clean-workspace",
+        name: "Studio Devices",
+        subtitle: "Slate emerald rings • Jakarta",
+        preview_bg: Color::from_rgba(28, 34, 44, 255),
+        preview_border: Color::from_rgba(255, 255, 255, 75),
+        preview_accent: Color::from_rgba(52, 211, 153, 255),
+    },
+];
+
+/// Build the bespoke `.ini` text for a single `WidgetVariant` at the chosen `size` and `(x, y)`
+/// position, without altering any other widget or the active wallpaper.
+pub fn build_widget_variant_ini(
+    variant: &WidgetVariant,
+    size: WidgetSize,
+    x: i32,
+    y: i32,
+) -> Option<(&'static str, String)> {
+    let skin_name = variant.category.skin_name()?;
+    let look = DESKTOP_LOOKS.iter().find(|l| l.id == variant.look_id)?;
+    let dummy_work = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let skins = build_look_skins(look, dummy_work, 1.0);
+    let (_, raw_ini) = skins.into_iter().find(|(n, _)| *n == skin_name)?;
+    let scale_str = format!("{:.2}", size.scale());
+    let mut out = String::with_capacity(raw_ini.len() + 32);
+    for line in raw_ini.lines() {
+        if line.starts_with("X=") {
+            out.push_str(&format!("X={x}\r\n"));
+        } else if line.starts_with("Y=") {
+            out.push_str(&format!("Y={y}\r\n"));
+        } else if line.starts_with("Scale=") {
+            out.push_str(&format!("Scale={scale_str}\r\n"));
+        } else if line.starts_with("Enabled=") {
+            out.push_str("Enabled=1\r\n");
+        } else {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+    }
+    Some((skin_name, out))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DesktopLook {
     pub id: &'static str,
@@ -781,6 +1187,28 @@ mod tests {
             assert!(Color::parse(look.bg_color).is_some(), "invalid bg_color on {}", look.id);
             assert!(Color::parse(look.border_color).is_some(), "invalid border_color on {}", look.id);
             assert!(look.corner_radius.parse::<f32>().is_ok());
+        }
+    }
+
+    #[test]
+    fn all_widget_variants_parse_cleanly_at_all_sizes() {
+        assert!(WIDGET_VARIANTS.len() >= 20);
+        for v in WIDGET_VARIANTS {
+            for sz in [
+                WidgetSize::Small,
+                WidgetSize::Medium,
+                WidgetSize::Large,
+                WidgetSize::ExtraLarge,
+            ] {
+                let (skin_name, ini) =
+                    build_widget_variant_ini(v, sz, 120, 80).expect("variant ini");
+                let parsed = crate::ini::parse_skin_ini(skin_name, Path::new("v.ini"), &ini);
+                assert!(parsed.enabled, "{} should be enabled", v.id);
+                assert_eq!(parsed.x, 120);
+                assert_eq!(parsed.y, 80);
+                assert!((parsed.scale - sz.scale()).abs() < 0.01);
+                assert!(!parsed.meters.is_empty(), "{} has no meters", v.id);
+            }
         }
     }
 
