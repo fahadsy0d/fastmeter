@@ -2,7 +2,7 @@
 //! token) driving a chromeless Windows Edge App Mode (`--app=`) UI. Zero external crates,
 //! zero DLLs, and 0 MB browser RAM when the Studio window is closed.
 
-use crate::styles::{encode_thumb_as_bmp, ThumbImage, WidgetColorSlot};
+use crate::styles::{encode_thumb_as_bmp, ThumbImage, WidgetColorSlot, WidgetSize};
 use crate::win32::*;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +21,11 @@ pub enum StudioCommand {
     SelectWidget(String),
     ApplyVariant {
         variant_id: String,
+        size: WidgetSize,
+    },
+    SetWidgetSize {
+        name: String,
+        size: WidgetSize,
     },
     SetWidgetEnabled {
         name: String,
@@ -346,7 +351,16 @@ fn handle_connection(
         }
         ("GET", "/api/thumb/widget") => {
             let id = query_params.get("id").cloned().unwrap_or_default();
-            let bytes = widget_bmps.lock().ok().and_then(|g| g.get(&id).cloned());
+            let sz = query_params
+                .get("size")
+                .and_then(|s| WidgetSize::from_code(s))
+                .unwrap_or(WidgetSize::Medium);
+            let key = format!("{id}:{}", sz.label());
+            let bytes = widget_bmps.lock().ok().and_then(|g| {
+                g.get(&key)
+                    .or_else(|| g.get(&format!("{id}:M")))
+                    .cloned()
+            });
             if let Some(b) = bytes {
                 write_response(&mut stream, "200 OK", "image/bmp", &b);
             } else {
@@ -515,6 +529,14 @@ fn parse_studio_command(m: &HashMap<String, String>) -> Option<StudioCommand> {
         "select_widget" => Some(StudioCommand::SelectWidget(m.get("name")?.clone())),
         "apply_variant" => Some(StudioCommand::ApplyVariant {
             variant_id: m.get("variant_id")?.clone(),
+            size: m
+                .get("size")
+                .and_then(|s| WidgetSize::from_code(s))
+                .unwrap_or(WidgetSize::Medium),
+        }),
+        "set_widget_size" => Some(StudioCommand::SetWidgetSize {
+            name: m.get("name")?.clone(),
+            size: WidgetSize::from_code(m.get("size")?)?,
         }),
         "set_widget_enabled" => Some(StudioCommand::SetWidgetEnabled {
             name: m.get("name")?.clone(),

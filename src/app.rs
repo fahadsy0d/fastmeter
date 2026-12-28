@@ -124,6 +124,7 @@ pub struct AppState {
     pub widget_size: WidgetSize,
     pub widget_tag: StyleTag,
     pub active_variants: HashMap<String, String>,
+    pub widget_sizes: HashMap<String, WidgetSize>,
     pub widget_previews: HashMap<String, Arc<ThumbImage>>,
     pub color_wheel_thumb: Option<Arc<ThumbImage>>,
     pub selected_widget_color: Color,
@@ -192,6 +193,7 @@ impl AppState {
             widget_size: WidgetSize::Medium,
             widget_tag: StyleTag::All,
             active_variants: HashMap::new(),
+            widget_sizes: HashMap::new(),
             widget_previews: HashMap::new(),
             color_wheel_thumb: None,
             selected_widget_color: Color::from_rgba(125, 211, 252, 255),
@@ -1383,10 +1385,13 @@ impl AppState {
         if self.studio.is_some() {
             if self.widget_previews.is_empty() {
                 for v in WIDGET_VARIANTS {
-                    if let Some(img) =
-                        render_widget_variant_preview(v, None, &mut self.render_cache)
-                    {
-                        self.widget_previews.insert(v.id.to_string(), img);
+                    for sz in WidgetSize::ALL {
+                        if let Some(img) =
+                            render_widget_variant_preview(v, sz, None, &mut self.render_cache)
+                        {
+                            self.widget_previews
+                                .insert(format!("{}:{}", v.id, sz.label()), img);
+                        }
                     }
                 }
             }
@@ -1530,12 +1535,18 @@ impl AppState {
                 .get(&skin.name)
                 .map(|s| s.as_str())
                 .unwrap_or("");
+            let act_sz = self
+                .widget_sizes
+                .get(&skin.name)
+                .copied()
+                .unwrap_or(WidgetSize::Medium);
             j.push_str(&format!(
-                "{{\"name\":{},\"enabled\":{},\"click_through\":{},\"scale\":{:.2},\"active_variant\":{},\"colors\":{{\"primary\":[{},{},{},{}],\"secondary\":[{},{},{},{}],\"accent\":[{},{},{},{}],\"background\":[{},{},{},{}],\"border\":[{},{},{},{}],\"corner_radius\":{:.1},\"font_face\":{}}}}}",
+                "{{\"name\":{},\"enabled\":{},\"click_through\":{},\"scale\":{:.2},\"size\":{},\"active_variant\":{},\"colors\":{{\"primary\":[{},{},{},{}],\"secondary\":[{},{},{},{}],\"accent\":[{},{},{},{}],\"background\":[{},{},{},{}],\"border\":[{},{},{},{}],\"corner_radius\":{:.1},\"font_face\":{}}}}}",
                 json_escape(&skin.name),
                 skin.enabled,
                 skin.click_through,
                 skin.scale,
+                json_escape(act_sz.label()),
                 json_escape(act_var),
                 c.primary[0], c.primary[1], c.primary[2], c.primary[3],
                 c.secondary[0], c.secondary[1], c.secondary[2], c.secondary[3],
@@ -1668,11 +1679,27 @@ impl AppState {
                 StudioCommand::SelectWidget(name) => {
                     self.selected_widget_name = name;
                 }
-                StudioCommand::ApplyVariant { variant_id } => {
+                StudioCommand::ApplyVariant { variant_id, size } => {
                     if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
                         if let Some(sn) = v.category.skin_name() {
                             self.selected_widget_name = sn.to_string();
+                            self.widget_sizes.insert(sn.to_string(), size);
                         }
+                        self.widget_size = size;
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                    }
+                }
+                StudioCommand::SetWidgetSize { name, size } => {
+                    self.selected_widget_name = name.clone();
+                    self.widget_sizes.insert(name.clone(), size);
+                    self.widget_size = size;
+                    // Rebuild the widget using its active style (or Glass default for that category)
+                    let variant_id = self
+                        .active_variants
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}-glass", name.to_ascii_lowercase()));
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
                         self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
                     }
                 }
@@ -1903,9 +1930,12 @@ impl AppState {
                 None
             };
             for v in WIDGET_VARIANTS {
-                if let Some(img) =
-                    render_widget_variant_preview(v, pal.as_ref(), &mut self.render_cache)
-                {
+                if let Some(img) = render_widget_variant_preview(
+                    v,
+                    self.widget_size,
+                    pal.as_ref(),
+                    &mut self.render_cache,
+                ) {
                     self.widget_previews.insert(v.id.to_string(), img);
                 }
             }
@@ -2121,19 +2151,18 @@ impl AppState {
             }
             CcAction::SelectWidgetSize(sz) => {
                 self.widget_size = sz;
-                // If a specific category is selected, resize that active widget immediately!
+                self.widget_previews.clear();
+                // Rebuild the active category's widget in the new true form-factor layout!
                 if let Some(target_skin) = self.widget_category.skin_name() {
-                    if let Some(skin) = self
-                        .all_skins
-                        .iter()
-                        .find(|s| s.name.eq_ignore_ascii_case(target_skin))
-                    {
-                        let scale = (sz.pct() as f32) / 100.0;
-                        let _ = update_widget_keys_in_ini(
-                            &skin.path,
-                            &[("Scale", format!("{scale:.2}"))],
-                        );
-                        self.reload_skins(false);
+                    self.widget_sizes.insert(target_skin.to_string(), sz);
+                    let vid = self
+                        .active_variants
+                        .get(target_skin)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}-glass", target_skin.to_ascii_lowercase()));
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == vid) {
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                        return;
                     }
                 }
             }

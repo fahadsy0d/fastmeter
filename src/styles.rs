@@ -61,21 +61,20 @@ pub enum WidgetSize {
 }
 
 impl WidgetSize {
-    pub fn scale(self) -> f32 {
-        match self {
-            Self::Small => 0.85,
-            Self::Medium => 1.00,
-            Self::Large => 1.15,
-            Self::ExtraLarge => 1.30,
-        }
-    }
+    pub const ALL: [WidgetSize; 4] = [
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::ExtraLarge,
+    ];
 
-    pub fn pct(self) -> u32 {
-        match self {
-            Self::Small => 85,
-            Self::Medium => 100,
-            Self::Large => 115,
-            Self::ExtraLarge => 130,
+    pub fn from_code(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "S" | "SMALL" => Some(Self::Small),
+            "M" | "MEDIUM" => Some(Self::Medium),
+            "L" | "LARGE" => Some(Self::Large),
+            "XL" | "EXTRALARGE" | "EXTRA_LARGE" => Some(Self::ExtraLarge),
+            _ => None,
         }
     }
 
@@ -290,15 +289,37 @@ pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
     },
     // --- SYSTEM ---
     WidgetVariant {
+        id: "system-zen",
+        category: WidgetCategory::System,
+        tag: StyleTag::Zen,
+        look_id: "zen-minimal",
+        name: "Zen Telemetry",
+        subtitle: "Warm ivory minimalism • Outfit",
+        preview_bg: Color::from_rgba(245, 242, 236, 255),
+        preview_border: Color::from_rgba(145, 136, 124, 140),
+        preview_accent: Color::from_rgba(38, 36, 34, 255),
+    },
+    WidgetVariant {
         id: "system-glass",
         category: WidgetCategory::System,
         tag: StyleTag::Glass,
         look_id: "frosted-glass",
         name: "Frosted Stats",
-        subtitle: "CPU + RAM bars + Net • Jakarta",
+        subtitle: "Translucent iOS glass • Jakarta",
         preview_bg: Color::from_rgba(99, 102, 241, 180),
         preview_border: Color::from_rgba(255, 255, 255, 180),
         preview_accent: Color::from_rgba(125, 211, 252, 255),
+    },
+    WidgetVariant {
+        id: "system-cozy",
+        category: WidgetCategory::System,
+        tag: StyleTag::Cozy,
+        look_id: "cozy-lofi",
+        name: "Cozy Paper",
+        subtitle: "Warm cream & amber • Figtree",
+        preview_bg: Color::from_rgba(252, 243, 225, 255),
+        preview_border: Color::from_rgba(180, 130, 85, 180),
+        preview_accent: Color::from_rgba(194, 95, 46, 255),
     },
     WidgetVariant {
         id: "system-noir",
@@ -306,18 +327,29 @@ pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
         tag: StyleTag::Noir,
         look_id: "stealth-noir",
         name: "Noir Telemetry",
-        subtitle: "Sharp monochrome bars • Mono",
+        subtitle: "Sharp monochrome • JetBrains Mono",
         preview_bg: Color::from_rgba(12, 13, 17, 255),
         preview_border: Color::from_rgba(255, 255, 255, 95),
         preview_accent: Color::from_rgba(226, 232, 240, 255),
+    },
+    WidgetVariant {
+        id: "system-space",
+        category: WidgetCategory::System,
+        tag: StyleTag::Space,
+        look_id: "ambient-space",
+        name: "Nebula Monitor",
+        subtitle: "Deep space violet • Outfit",
+        preview_bg: Color::from_rgba(16, 22, 40, 255),
+        preview_border: Color::from_rgba(167, 139, 250, 140),
+        preview_accent: Color::from_rgba(196, 181, 253, 255),
     },
     WidgetVariant {
         id: "system-cyber",
         category: WidgetCategory::System,
         tag: StyleTag::Cyber,
         look_id: "cyberpunk-hud",
-        name: "Cyber Graph HUD",
-        subtitle: "Live CPU graph + RAM + Net • Mono",
+        name: "Cyber HUD",
+        subtitle: "Tactical cyan cockpit • Mono",
         preview_bg: Color::from_rgba(6, 12, 24, 255),
         preview_border: Color::from_rgba(34, 211, 238, 200),
         preview_accent: Color::from_rgba(34, 211, 238, 255),
@@ -327,13 +359,24 @@ pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
         category: WidgetCategory::System,
         tag: StyleTag::Work,
         look_id: "clean-workspace",
-        name: "Workspace Monitor",
-        subtitle: "Calm slate bars + Wi-Fi • Jakarta",
+        name: "Studio Slate",
+        subtitle: "Calm matte slate • Jakarta",
         preview_bg: Color::from_rgba(28, 34, 44, 255),
         preview_border: Color::from_rgba(255, 255, 255, 75),
         preview_accent: Color::from_rgba(52, 211, 153, 255),
     },
     // --- DEVICES ---
+    WidgetVariant {
+        id: "devices-zen",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Zen,
+        look_id: "zen-minimal",
+        name: "Zen Dials",
+        subtitle: "Ivory minimalist rings • Outfit",
+        preview_bg: Color::from_rgba(245, 242, 236, 255),
+        preview_border: Color::from_rgba(145, 136, 124, 140),
+        preview_accent: Color::from_rgba(38, 36, 34, 255),
+    },
     WidgetVariant {
         id: "devices-glass",
         category: WidgetCategory::Devices,
@@ -366,6 +409,17 @@ pub const WIDGET_VARIANTS: &[WidgetVariant] = &[
         preview_bg: Color::from_rgba(12, 13, 17, 255),
         preview_border: Color::from_rgba(255, 255, 255, 95),
         preview_accent: Color::from_rgba(226, 232, 240, 255),
+    },
+    WidgetVariant {
+        id: "devices-space",
+        category: WidgetCategory::Devices,
+        tag: StyleTag::Space,
+        look_id: "ambient-space",
+        name: "Nebula Rings",
+        subtitle: "Cosmic violet dials • Outfit",
+        preview_bg: Color::from_rgba(16, 22, 40, 255),
+        preview_border: Color::from_rgba(167, 139, 250, 140),
+        preview_accent: Color::from_rgba(196, 181, 253, 255),
     },
     WidgetVariant {
         id: "devices-cyber",
@@ -1065,8 +1119,149 @@ pub fn is_builtin_shader(filename: &str) -> bool {
     )
 }
 
-/// Build the bespoke `.ini` text for a single `WidgetVariant` at the chosen `size` and `(x, y)`
-/// position, without altering any other widget or the active wallpaper.
+fn is_light_look(look: &DesktopLook) -> bool {
+    matches!(look.id, "zen-minimal" | "cozy-lofi")
+}
+
+fn build_clock_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+    let f = look.font_face;
+    let tc = look.text_color;
+    let sc = look.subtext_color;
+    let ac = look.accent_color;
+    let bg = look.bg_color;
+    let bd = look.border_color;
+    let rad = look.corner_radius;
+    let borderless = matches!(look.id, "zen-minimal" | "ambient-space" | "stealth-noir");
+
+    match size {
+        // Small (S): Condensed 1-line floating pill (Time + short Date side-by-side)
+        WidgetSize::Small => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=224\r\nHeight=46\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%a, %b %d\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=16\r\nY=8\r\nW=94\r\nH=30\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=20\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=112\r\nY=14\r\nW=96\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+        ),
+        // Medium (M): Balanced card (Bold Time + Date + Battery %)
+        WidgetSize::Medium => {
+            let (card_bg, card_bd, card_bw, card_rad) = if borderless {
+                ("0,0,0,0", "0,0,0,0", 0, "0")
+            } else {
+                (bg, bd, 1, rad)
+            };
+            format!(
+                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=276\r\nHeight=88\r\nScale=1.0\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %b %d\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=8\r\nW=172\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=34\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=192\r\nY=20\r\nW=66\r\nH=22\r\nText=%MeasureBat%%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=20\r\nY=56\r\nW=238\r\nH=20\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n"
+            )
+        }
+        // Large (L): Elaborate card with Seconds + full Date & Year + Battery & Uptime
+        WidgetSize::Large => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=316\r\nHeight=126\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%H:%M:%S\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTag]\r\nMeter=String\r\nX=18\r\nY=10\r\nW=140\r\nH=14\r\nText=LOCAL TIME\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=162\r\nY=10\r\nW=136\r\nH=14\r\nText=UP %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=18\r\nY=28\r\nW=280\r\nH=46\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=33\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=18\r\nY=78\r\nW=280\r\nH=18\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=10.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=18\r\nY=100\r\nW=280\r\nH=16\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n"
+        ),
+        // Extra Large (XL): Hero centerpiece display clock + full Date & Year + telemetry footer
+        WidgetSize::ExtraLarge => {
+            let (card_bg, card_bd, card_bw, card_rad) = if borderless {
+                ("0,0,0,0", "0,0,0,0", 0, "0")
+            } else {
+                (bg, bd, 1, rad)
+            };
+            format!(
+                "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=376\r\nHeight=152\r\nScale=1.0\r\nBackgroundColor={card_bg}\r\nCornerRadius={card_rad}\r\nBorderColor={card_bd}\r\nBorderWidth={card_bw}\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTime]\r\nMeasure=Time\r\nFormat=%I:%M\r\n\r\n[MeasureDate]\r\nMeasure=Time\r\nFormat=%A, %B %d, %Y\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTime]\r\nMeter=String\r\nX=0\r\nY=10\r\nW=376\r\nH=74\r\nText=%MeasureTime%\r\nFontFace={f}\r\nFontSize=54\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterDate]\r\nMeter=String\r\nX=0\r\nY=88\r\nW=376\r\nH=22\r\nText=%MeasureDate%\r\nFontFace={f}\r\nFontSize=12\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=0\r\nY=116\r\nW=376\r\nH=18\r\nText=Battery %MeasureBat%%   •   Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n"
+            )
+        }
+    }
+}
+
+fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+    let f = look.font_face;
+    let tc = look.text_color;
+    let sc = look.subtext_color;
+    let ac = look.accent_color;
+    let bg = look.bg_color;
+    let bd = look.border_color;
+    let rad = look.corner_radius;
+    let light = is_light_look(look);
+    let btn_fill = if light { "38,36,34,22" } else { "255,255,255,22" };
+    let btn_hover = if light { "38,36,34,46" } else { "255,255,255,48" };
+    let play_icon = if light { "255,250,242,255" } else { "10,14,24,255" };
+    let wave_bg = if light { "38,36,34,16" } else { "255,255,255,12" };
+
+    match size {
+        // Small (S): 1-line condensed floating pill
+        WidgetSize::Small => build_micro_media_pill(look, x, y, 292, 46, true),
+        // Medium (M): Balanced cover art + title/artist + Prev/Play/Next
+        WidgetSize::Medium => build_sleek_media_card(look, x, y, 280, true),
+        // Large (L): Elaborate tall vertical album-art cassette deck + live audio wave
+        WidgetSize::Large => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=240\r\nHeight=324\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=140\r\nY=10\r\nW=84\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=20\r\nY=30\r\nW=200\r\nH=166\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=14\r\nY=204\r\nW=212\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=14\r\nY=224\r\nW=212\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=244\r\nW=204\r\nH=30\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=38\r\nY=282\r\nW=48\r\nH=30\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=94\r\nY=282\r\nW=52\r\nH=30\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=154\r\nY=282\r\nW=48\r\nH=30\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+        ),
+        // Extra Large (XL): Wide Studio EQ Deck with full BASS|VOICE|OTHERS spectrum
+        WidgetSize::ExtraLarge => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=340\r\nHeight=176\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=14\r\nY=14\r\nW=68\r\nH=68\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=92\r\nY=14\r\nW=140\r\nH=14\r\nText=NOW PLAYING\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=236\r\nY=14\r\nW=90\r\nH=14\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Right\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=92\r\nY=32\r\nW=234\r\nH=22\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=12\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=92\r\nY=56\r\nW=234\r\nH=18\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=14\r\nY=90\r\nW=312\r\nH=42\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=1\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=14\r\nY=138\r\nW=96\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=118\r\nY=138\r\nW=104\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=8\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=230\r\nY=138\r\nW=96\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+        ),
+    }
+}
+
+fn build_system_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+    let f = look.font_face;
+    let tc = look.text_color;
+    let sc = look.subtext_color;
+    let ac = look.accent_color;
+    let bg = look.bg_color;
+    let bd = look.border_color;
+    let rad = look.corner_radius;
+    let bar_bg = if is_light_look(look) {
+        "38,36,34,24"
+    } else {
+        "255,255,255,22"
+    };
+
+    match size {
+        // Small (S): 1-line condensed pill (CPU • RAM • Net)
+        WidgetSize::Small => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=284\r\nHeight=44\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=16\r\nY=13\r\nW=78\r\nH=18\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=98\r\nY=13\r\nW=78\r\nH=18\r\nText=RAM %MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Center\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=180\r\nY=13\r\nW=88\r\nH=18\r\nText=↓ %MeasureNetIn%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+        ),
+        // Medium (M): Balanced bars + Wi-Fi
+        WidgetSize::Medium => build_compact_system(look, x, y, 276, true),
+        // Large (L): Elaborate live CPU Graph HUD + RAM bar + Net
+        WidgetSize::Large => build_hud_system(look, x, y, 288, true),
+        // Extra Large (XL): Full Command Monitor (Graph + RAM + Net + Battery + Uptime)
+        WidgetSize::ExtraLarge => format!(
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth=336\r\nHeight=208\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureCpu]\r\nMeasure=CPU\r\n\r\n[MeasureRam]\r\nMeasure=RAM\r\nType=Percent\r\n\r\n[MeasureNetIn]\r\nMeasure=NetIn\r\nUnit=AutoBits\r\n\r\n[MeasureNetOut]\r\nMeasure=NetOut\r\nUnit=AutoBits\r\n\r\n[MeasureNetName]\r\nMeasure=NetName\r\n\r\n[MeasureBat]\r\nMeasure=Battery\r\nType=Percent\r\n\r\n[MeasureUptime]\r\nMeasure=Uptime\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=180\r\nH=16\r\nText=SYSTEM TELEMETRY\r\nFontFace={f}\r\nFontSize=9\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterCpuVal]\r\nMeter=String\r\nX=232\r\nY=10\r\nW=88\r\nH=16\r\nText=CPU %MeasureCpu%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterCpuGraph]\r\nMeter=Graph\r\nMeasureName=MeasureCpu\r\nX=16\r\nY=32\r\nW=304\r\nH=58\r\nLineColor={ac}\r\nFillColor={bar_bg}\r\nBackColor={bar_bg}\r\nLineWidth=1.8\r\nHistorySize=56\r\nAutoScale=0\r\n\r\n[MeterRamLabel]\r\nMeter=String\r\nX=16\r\nY=98\r\nW=100\r\nH=16\r\nText=MEMORY\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\n\r\n[MeterRamVal]\r\nMeter=String\r\nX=232\r\nY=98\r\nW=88\r\nH=16\r\nText=%MeasureRam%%\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Right\r\n\r\n[MeterRamBar]\r\nMeter=Bar\r\nMeasureName=MeasureRam\r\nX=16\r\nY=118\r\nW=304\r\nH=7\r\nBarColor={ac}\r\nBackColor={bar_bg}\r\nCornerRadius=3\r\n\r\n[MeterNet]\r\nMeter=String\r\nX=16\r\nY=138\r\nW=304\r\nH=18\r\nText=%MeasureNetName%   ↓ %MeasureNetIn%   ↑ %MeasureNetOut%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={tc}\r\n\r\n[MeterBat]\r\nMeter=String\r\nX=16\r\nY=162\r\nW=148\r\nH=16\r\nText=Battery %MeasureBat%%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={ac}\r\n\r\n[MeterUp]\r\nMeter=String\r\nX=168\r\nY=162\r\nW=152\r\nH=16\r\nText=Uptime %MeasureUptime%\r\nFontFace={f}\r\nFontSize=8.5\r\nFontColor={sc}\r\nStringAlign=Right\r\n"
+        ),
+    }
+}
+
+fn build_devices_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32) -> String {
+    let f = look.font_face;
+    let tc = look.text_color;
+    let sc = look.subtext_color;
+    let ac = look.accent_color;
+    let bg = look.bg_color;
+    let bd = look.border_color;
+    let rad = look.corner_radius;
+    let track = if is_light_look(look) {
+        "38,36,34,34"
+    } else {
+        "255,255,255,34"
+    };
+
+    match size {
+        // Small (S): Condensed 2-device compact pill
+        WidgetSize::Small => format!(
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=208\r\nHeight=74\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius=22\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=10\r\nY=6\r\nW=188\r\nH=62\r\nCols=2\r\nMaxDevices=2\r\nRingWidth=3.0\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+        ),
+        // Medium (M): Classic 3-dial card
+        WidgetSize::Medium => build_devices_card(look, x, y, 280, true),
+        // Large (L): Expanded 4-dial dock
+        WidgetSize::Large => format!(
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=332\r\nHeight=126\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=300\r\nH=16\r\nText=Connected Devices\r\nFontFace={f}\r\nFontSize=9.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=32\r\nW=308\r\nH=84\r\nCols=4\r\nMaxDevices=4\r\nRingWidth=3.8\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+        ),
+        // Extra Large (XL): 6-device 2-row battery hub
+        WidgetSize::ExtraLarge => format!(
+            "[Rainmeter]\r\nUpdate=2000\r\nX={x}\r\nY={y}\r\nWidth=332\r\nHeight=206\r\nScale=1.0\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=12\r\nW=300\r\nH=18\r\nText=Connected Devices Hub\r\nFontFace={f}\r\nFontSize=10\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Left\r\n\r\n[MeterDevices]\r\nMeter=DeviceBatteries\r\nX=12\r\nY=36\r\nW=308\r\nH=160\r\nCols=3\r\nMaxDevices=6\r\nRingWidth=4.0\r\nTrackColor={track}\r\nTextColor={tc}\r\nSubColor={sc}\r\n"
+        ),
+    }
+}
+
+/// Build the bespoke `.ini` text for a single `WidgetVariant` using a true form-factor layout
+/// for `Small` (condensed 1-line pill), `Medium` (balanced card), `Large` (elaborate detailed
+/// card), or `ExtraLarge` (hero/full-detail centerpiece) in ANY aesthetic style.
 pub fn build_widget_variant_ini(
     variant: &WidgetVariant,
     size: WidgetSize,
@@ -1076,55 +1271,26 @@ pub fn build_widget_variant_ini(
 ) -> Option<(&'static str, String)> {
     let skin_name = variant.category.skin_name()?;
     let look = DESKTOP_LOOKS.iter().find(|l| l.id == variant.look_id)?;
-    let dummy_work = RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1080,
+    let raw = match variant.category {
+        WidgetCategory::Clock => build_clock_sized_ini(look, size, x, y),
+        WidgetCategory::Media => build_media_sized_ini(look, size, x, y),
+        WidgetCategory::System => build_system_sized_ini(look, size, x, y),
+        WidgetCategory::Devices => build_devices_sized_ini(look, size, x, y),
+        WidgetCategory::All => return None,
     };
-    let skins = build_look_skins(look, dummy_work, 1.0);
-    let (_, raw_ini) = skins.into_iter().find(|(n, _)| *n == skin_name)?;
-    let scale_str = format!("{:.2}", size.scale());
-    let mut out = String::with_capacity(raw_ini.len() + 32);
-    let mut in_rainmeter = false;
-    for line in raw_ini.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_rainmeter = trimmed.eq_ignore_ascii_case("[Rainmeter]");
-            out.push_str(line);
-            out.push_str("\r\n");
-            continue;
-        }
-        if in_rainmeter {
-            if line.starts_with("X=") {
-                out.push_str(&format!("X={x}\r\n"));
-            } else if line.starts_with("Y=") {
-                out.push_str(&format!("Y={y}\r\n"));
-            } else if line.starts_with("Scale=") {
-                out.push_str(&format!("Scale={scale_str}\r\n"));
-            } else if line.starts_with("Enabled=") {
-                out.push_str("Enabled=1\r\n");
-            } else {
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
-        } else {
-            out.push_str(line);
-            out.push_str("\r\n");
-        }
-    }
     let final_ini = if let Some(pal) = palette {
-        apply_palette_to_ini(&out, pal)
+        apply_palette_to_ini(&raw, pal)
     } else {
-        out
+        raw
     };
     Some((skin_name, final_ini))
 }
 
-/// Render an authentic, live-GDI+ preview thumbnail of any `WidgetVariant` using the exact same
-/// `renderer::render_skin` pipeline that paints widgets on the desktop.
+/// Render an authentic, live-GDI+ preview thumbnail of any `WidgetVariant` at any `WidgetSize`
+/// using the exact same `renderer::render_skin` pipeline that paints widgets on the desktop.
 pub fn render_widget_variant_preview(
     variant: &WidgetVariant,
+    size: WidgetSize,
     palette: Option<&WallpaperPalette>,
     cache: &mut crate::renderer::RenderCache,
 ) -> Option<Arc<ThumbImage>> {
@@ -1133,7 +1299,7 @@ pub fn render_widget_variant_preview(
     use crate::media::MediaState;
     use crate::metrics::MeasureSample;
 
-    let (skin_name, ini) = build_widget_variant_ini(variant, WidgetSize::Medium, 0, 0, palette)?;
+    let (skin_name, ini) = build_widget_variant_ini(variant, size, 0, 0, palette)?;
     let skin = crate::ini::parse_skin_ini(skin_name, Path::new("preview.ini"), &ini);
     let w = skin.width.max(1);
     let h = skin.height.max(1);
@@ -1979,27 +2145,24 @@ mod tests {
 
     #[test]
     fn all_widget_variants_parse_cleanly_at_all_sizes() {
-        assert!(WIDGET_VARIANTS.len() >= 20);
+        assert_eq!(WIDGET_VARIANTS.len(), 28);
         for v in WIDGET_VARIANTS {
-            for sz in [
-                WidgetSize::Small,
-                WidgetSize::Medium,
-                WidgetSize::Large,
-                WidgetSize::ExtraLarge,
-            ] {
+            let mut heights = Vec::new();
+            for sz in WidgetSize::ALL {
                 let (skin_name, ini) =
                     build_widget_variant_ini(v, sz, 1200, 700, None).expect("variant ini");
                 let parsed = crate::ini::parse_skin_ini(skin_name, Path::new("v.ini"), &ini);
-                assert!(parsed.enabled, "{} should be enabled", v.id);
+                assert!(parsed.enabled, "{} {:?} should be enabled", v.id, sz);
                 assert_eq!(parsed.x, 1200);
                 assert_eq!(parsed.y, 700);
-                assert!((parsed.scale - sz.scale()).abs() < 0.01);
-                assert!(!parsed.meters.is_empty(), "{} has no meters", v.id);
+                assert!(!parsed.meters.is_empty(), "{} {:?} has no meters", v.id, sz);
+                heights.push(parsed.height);
                 for (mi, m) in parsed.meters.iter().enumerate() {
                     assert!(
                         m.x < parsed.width as f32 && m.y < parsed.height as f32,
-                        "{} meter #{mi} leaked outside canvas ({}, {}) vs ({}x{})",
+                        "{} {:?} meter #{mi} leaked outside canvas ({}, {}) vs ({}x{})",
                         v.id,
+                        sz,
                         m.x,
                         m.y,
                         parsed.width,
@@ -2007,6 +2170,12 @@ mod tests {
                     );
                 }
             }
+            assert!(
+                heights[0] < heights[1] && heights[1] < heights[2],
+                "{} form factors should grow from Small -> Medium -> Large: {:?}",
+                v.id,
+                heights
+            );
         }
     }
 

@@ -283,6 +283,13 @@
           <button class="chip" data-cat="All">All</button>
           <input class="search-box" id="widgetSearch" placeholder="Search styles..." />
         </div>
+        <div class="filter-bar" id="gallerySizeBar">
+          <span style="font-size:11px;font-weight:700;color:var(--sub);letter-spacing:0.06em;text-transform:uppercase;margin-right:2px;">Form Factor:</span>
+          <button class="chip" data-size="S" title="Condensed 1-line floating pill">Small (Pill)</button>
+          <button class="chip active" data-size="M" title="Balanced standard card">Medium (Card)</button>
+          <button class="chip" data-size="L" title="Elaborate detailed card">Large (Detailed)</button>
+          <button class="chip" data-size="XL" title="Hero centerpiece layout">Extra Large (Hero)</button>
+        </div>
         <div class="filter-bar" id="tagBar">
           <button class="chip active" data-tag="All">All Styles</button>
           <button class="chip" data-tag="Zen">Zen</button>
@@ -310,12 +317,12 @@
         </div>
 
         <div class="insp-section">
-          <div class="sec-label"><span>Layout &amp; Font</span></div>
+          <div class="sec-label"><span>Layout Size &amp; Font</span></div>
           <div class="size-row" id="sizeRow">
-            <button class="size-btn" data-scale="0.85">S</button>
-            <button class="size-btn" data-scale="1.00">M</button>
-            <button class="size-btn" data-scale="1.15">L</button>
-            <button class="size-btn" data-scale="1.30">XL</button>
+            <button class="size-btn" data-size="S" title="Condensed 1-line pill">S</button>
+            <button class="size-btn" data-size="M" title="Balanced card">M</button>
+            <button class="size-btn" data-size="L" title="Elaborate detailed">L</button>
+            <button class="size-btn" data-size="XL" title="Hero centerpiece">XL</button>
           </div>
           <select class="field" id="fontSelect"></select>
           <div class="slider-row">
@@ -438,6 +445,7 @@ const TOKEN = new URLSearchParams(location.search).get('token') || '';
 let state = null;
 let curTab = 'widgets';
 let curCat = 'Clock';
+let curSize = 'M';
 let curTag = 'All';
 let curSlot = 'primary';
 let wheelH = 200, wheelS = 0.7, wheelV = 1.0, wheelA = 255;
@@ -576,8 +584,9 @@ function renderAll() {
   btnArr.classList.toggle('active', state.system.arrange_mode);
   document.getElementById('btnSnapToggle').textContent = state.system.grid_snap_on ? 'Dot Grid Snap: On' : 'Dot Grid Snap: Off';
 
-  // Category chips
+  // Category, Size & Style chips
   document.querySelectorAll('#catBar .chip').forEach(b => b.classList.toggle('active', b.dataset.cat === curCat));
+  document.querySelectorAll('#gallerySizeBar .chip').forEach(b => b.classList.toggle('active', b.dataset.size === curSize));
   document.querySelectorAll('#tagBar .chip').forEach(b => b.classList.toggle('active', b.dataset.tag === curTag));
 
   // Widget gallery cards
@@ -591,20 +600,20 @@ function renderAll() {
   );
   for (const v of filtered) {
     const owner = state.widgets.find(w => w.name.toLowerCase() === v.category.toLowerCase());
-    const isActive = owner && owner.active_variant === v.id;
+    const isActive = owner && owner.active_variant === v.id && (owner.size || 'M') === curSize;
     const card = document.createElement('div');
     card.className = 'widget-card' + (isActive ? ' active' : '');
     const wrapCls = (v.tag === 'Zen' || v.tag === 'Cozy') ? 'thumb-wrap light' : (v.tag === 'Glass' ? 'thumb-wrap glass' : 'thumb-wrap');
     card.innerHTML = `
       <div class="${wrapCls}">
-        <img src="/api/thumb/widget?id=${encodeURIComponent(v.id)}&token=${encodeURIComponent(TOKEN)}" alt="${v.name}" />
+        <img src="/api/thumb/widget?id=${encodeURIComponent(v.id)}&size=${encodeURIComponent(curSize)}&token=${encodeURIComponent(TOKEN)}" alt="${v.name}" />
       </div>
       <div class="card-meta">
         <span class="card-title">${v.name}</span>
-        <span class="card-badge">${isActive ? 'ACTIVE' : v.tag}</span>
+        <span class="card-badge">${isActive ? 'ACTIVE' : (v.tag + ' • ' + curSize)}</span>
       </div>
       <div class="card-sub">${v.subtitle}</div>`;
-    card.onclick = () => apiPost({ op: 'apply_variant', variant_id: v.id });
+    card.onclick = () => apiPost({ op: 'apply_variant', variant_id: v.id, size: curSize });
     grid.appendChild(card);
   }
 
@@ -619,7 +628,7 @@ function renderAll() {
     document.getElementById('lbl-secondary').textContent = lbls.secondary;
     document.getElementById('lbl-accent').textContent = lbls.accent;
     document.querySelectorAll('#sizeRow .size-btn').forEach(b => {
-      b.classList.toggle('active', Math.abs(parseFloat(b.dataset.scale) - w.scale) < 0.05);
+      b.classList.toggle('active', b.dataset.size === (w.size || 'M'));
     });
     const fSel = document.getElementById('fontSelect');
     if (fSel.options.length === 0) {
@@ -717,6 +726,9 @@ document.querySelectorAll('#catBar .chip').forEach(btn => {
     else renderAll();
   };
 });
+document.querySelectorAll('#gallerySizeBar .chip').forEach(btn => {
+  btn.onclick = () => { curSize = btn.dataset.size; renderAll(); };
+});
 document.querySelectorAll('#tagBar .chip').forEach(btn => {
   btn.onclick = () => { curTag = btn.dataset.tag; renderAll(); };
 });
@@ -789,7 +801,9 @@ document.getElementById('chkClickThrough').onchange = (e) => {
 };
 document.querySelectorAll('#sizeRow .size-btn').forEach(btn => {
   btn.onclick = () => {
-    const w = getSelectedWidget(); if (w) apiPost({ op: 'set_widget_scale', name: w.name, scale: parseFloat(btn.dataset.scale) });
+    curSize = btn.dataset.size;
+    const w = getSelectedWidget();
+    if (w) apiPost({ op: 'set_widget_size', name: w.name, size: curSize });
   };
 });
 document.getElementById('fontSelect').onchange = (e) => {
