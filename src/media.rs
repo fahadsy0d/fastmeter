@@ -596,8 +596,8 @@ pub fn decode_cover_and_palette(bytes: &[u8]) -> Option<Arc<MediaCover>> {
             return None;
         }
 
-        // Center-crop to square and resample to 96x96 premultiplied ARGB for fast rendering & analysis.
-        const TARGET: i32 = 96;
+        // Center-crop to square and resample to 256x256 premultiplied ARGB so XL covers stay razor-sharp at 150% DPI.
+        const TARGET: i32 = 256;
         let side = sw.min(sh) as f32;
         let sx = ((sw as f32) - side) * 0.5;
         let sy = ((sh as f32) - side) * 0.5;
@@ -882,9 +882,9 @@ mod tests {
             bmp.extend_from_slice(&[250, 120, 30, 250, 120, 30, 0, 0]);
         }
         let cov = decode_cover_and_palette(&bmp).expect("decoded BMP cover");
-        assert_eq!(cov.width, 96);
-        assert_eq!(cov.height, 96);
-        assert_eq!(cov.pbgra.len(), 96 * 96 * 4);
+        assert_eq!(cov.width, 256);
+        assert_eq!(cov.height, 256);
+        assert_eq!(cov.pbgra.len(), 256 * 256 * 4);
         let blue_ch = cov.accent & 0xFF;
         assert!(blue_ch > 180, "expected strong blue accent, got {:#X}", cov.accent);
     }

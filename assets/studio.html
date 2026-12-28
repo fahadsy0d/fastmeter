@@ -6,69 +6,92 @@
 <title>FastMeter Studio</title>
 <style>
   :root {
-    --bg: #0b0e16;
-    --surface: #121725;
-    --surface-2: #181f31;
+    --bg: #0c0f17;
+    --surface: rgba(18, 22, 34, 0.88);
+    --surface-solid: #121725;
+    --surface-2: rgba(26, 33, 50, 0.94);
     --border: rgba(255, 255, 255, 0.09);
+    --border-top: rgba(255, 255, 255, 0.16);
     --border-hi: rgba(125, 211, 252, 0.55);
-    --text: #f1f5f9;
+    --text: #f8fafc;
     --sub: #94a3b8;
     --accent: #38bdf8;
     --accent-soft: rgba(56, 189, 248, 0.16);
+    --accent-glow: rgba(56, 189, 248, 0.10);
     --danger: #f87171;
     --ok: #34d399;
-    --radius: 12px;
+    --radius: 14px;
+    --ui-font: "Plus Jakarta Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --mono-font: "JetBrains Mono", ui-monospace, Consolas, monospace;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   html, body {
     height: 100%;
-    background: var(--bg);
+    background:
+      radial-gradient(900px 460px at 14% -8%, var(--accent-glow), transparent 62%),
+      radial-gradient(640px 420px at 88% 108%, rgba(129, 140, 248, 0.08), transparent 60%),
+      var(--bg);
     color: var(--text);
-    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    font-family: var(--ui-font);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+  button, input, select { font-family: inherit; }
   .app { display: flex; flex-direction: column; height: 100vh; }
 
   /* Top Bar */
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
-    height: 56px; padding: 0 20px;
-    background: rgba(18, 23, 37, 0.92);
+    height: 58px; padding: 0 20px;
+    background: rgba(14, 18, 29, 0.82);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
     border-bottom: 1px solid var(--border);
     gap: 14px; flex-shrink: 0;
   }
   .brand { display: flex; align-items: center; gap: 10px; }
   .brand-dot {
     width: 10px; height: 10px; border-radius: 50%;
-    background: linear-gradient(135deg, #38bdf8, #818cf8);
-    box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+    background: var(--accent);
+    box-shadow: 0 0 14px var(--accent);
   }
-  .brand h1 { font-size: 14px; font-weight: 700; letter-spacing: 0.08em; }
+  .brand h1 { font-size: 13.5px; font-weight: 700; letter-spacing: 0.09em; }
   .stat-pill {
-    font-size: 11px; color: var(--ok); background: rgba(52, 211, 153, 0.12);
-    padding: 3px 8px; border-radius: 999px; font-weight: 600;
+    font-family: var(--mono-font);
+    font-size: 10.5px; color: var(--ok); background: rgba(52, 211, 153, 0.11);
+    border: 1px solid rgba(52, 211, 153, 0.22);
+    padding: 3px 9px; border-radius: 999px; font-weight: 700;
   }
-  .nav-tabs { display: flex; gap: 6px; background: rgba(255,255,255,0.04); padding: 4px; border-radius: 10px; }
+  .style-pill {
+    font-family: var(--mono-font);
+    font-size: 10.5px; color: var(--accent); background: var(--accent-soft);
+    border: 1px solid var(--border-hi);
+    padding: 3px 9px; border-radius: 999px; font-weight: 700;
+  }
+  .nav-tabs {
+    display: flex; gap: 5px; background: rgba(255,255,255,0.035);
+    border: 1px solid var(--border); padding: 4px; border-radius: 11px;
+  }
   .nav-tab {
     border: none; background: transparent; color: var(--sub);
-    padding: 7px 16px; border-radius: 7px; font-size: 13px; font-weight: 600;
+    padding: 7px 16px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
     cursor: pointer; transition: all 0.15s ease;
   }
-  .nav-tab:hover { color: var(--text); background: rgba(255,255,255,0.05); }
-  .nav-tab.active { background: var(--accent-soft); color: #7dd3fc; }
+  .nav-tab:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+  .nav-tab.active { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-hi); }
   .top-actions { display: flex; align-items: center; gap: 8px; }
 
   .btn {
-    border: 1px solid var(--border); background: rgba(255,255,255,0.05);
-    color: var(--text); padding: 7px 12px; border-radius: 8px;
-    font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.14s ease;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.045);
+    color: var(--text); padding: 7px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.14s ease;
     display: inline-flex; align-items: center; gap: 6px;
   }
-  .btn:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.18); }
-  .btn.primary { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
-  .btn.primary:hover { background: rgba(56, 189, 248, 0.3); }
-  .btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+  .btn:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.2); }
+  .btn.primary { background: var(--accent-soft); border-color: var(--border-hi); color: var(--text); }
+  .btn.primary:hover { filter: brightness(1.12); }
+  .btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: var(--accent); }
   .btn.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.38); color: #fecaca; }
   .btn.danger:hover { background: rgba(248, 113, 113, 0.26); }
   .btn.icon-only { padding: 7px 10px; }
@@ -83,57 +106,63 @@
     flex: 1; min-width: 0; display: flex; flex-direction: column;
     padding: 16px 20px; gap: 12px; overflow: hidden;
   }
-  .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .filter-bar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .search-box {
-    margin-left: auto; background: rgba(255,255,255,0.05);
-    border: 1px solid var(--border); border-radius: 8px;
-    color: var(--text); padding: 6px 11px; font-size: 12px; width: 170px;
+    margin-left: auto; background: rgba(255,255,255,0.045);
+    border: 1px solid var(--border); border-radius: 9px;
+    color: var(--text); padding: 6px 11px; font-size: 12px; width: 174px;
     outline: none; user-select: text;
   }
   .search-box:focus { border-color: var(--border-hi); }
   .chip {
-    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border); background: rgba(255,255,255,0.035);
     color: var(--sub); padding: 5px 11px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.13s;
+    font-size: 11.5px; font-weight: 700; cursor: pointer; transition: all 0.13s;
   }
   .chip:hover { color: var(--text); background: rgba(255,255,255,0.09); }
-  .chip.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+  .chip.active { background: var(--accent-soft); border-color: var(--border-hi); color: var(--text); }
 
   .hint-banner {
-    font-size: 11.5px; color: var(--sub); background: rgba(56,189,248,0.06);
-    border: 1px solid rgba(56,189,248,0.16); border-radius: 8px;
+    font-size: 11.5px; color: var(--sub); background: var(--accent-glow);
+    border: 1px solid var(--border); border-radius: 10px;
     padding: 7px 12px; display: flex; align-items: center; justify-content: space-between;
   }
 
   .card-grid {
     flex: 1; overflow-y: auto; display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
     gap: 12px; padding-right: 4px; align-content: start;
   }
   .widget-card {
     background: var(--surface); border: 1px solid var(--border);
+    border-top-color: var(--border-top);
     border-radius: var(--radius); padding: 9px; cursor: pointer;
     transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
     display: flex; flex-direction: column; gap: 8px;
   }
   .widget-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.22); background: var(--surface-2); }
-  .widget-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
+  .widget-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--border-hi); background: var(--accent-soft); }
   .thumb-wrap {
-    height: 102px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+    height: 110px; border-radius: calc(var(--radius) - 4px); display: flex; align-items: center; justify-content: center;
     overflow: hidden; padding: 8px; position: relative;
     background: radial-gradient(circle at 30% 20%, #1c2438, #0c101b);
   }
   .thumb-wrap.light { background: linear-gradient(135deg, #ebe5da, #d9d0c1); }
-  .thumb-wrap.glass { background: linear-gradient(135deg, #5459a8, #b85d8e); }
+  .thumb-wrap.glass { background: linear-gradient(135deg, #4b50c8, #b85d8e); }
+  .thumb-wrap.cozy { background: linear-gradient(135deg, #4a2620, #9a5228); }
   .thumb-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .card-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
   .card-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card-badge { font-size: 10px; font-weight: 700; color: #7dd3fc; text-transform: uppercase; letter-spacing: 0.05em; }
+  .card-badge {
+    font-family: var(--mono-font);
+    font-size: 9.5px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.06em;
+  }
   .card-sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Right Inspector Pane */
   .inspector {
-    width: 340px; flex-shrink: 0; background: var(--surface);
+    width: 344px; flex-shrink: 0; background: var(--surface);
+    backdrop-filter: blur(18px);
     border-left: 1px solid var(--border); padding: 16px 18px;
     overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
   }
@@ -141,25 +170,28 @@
   .insp-head h2 { font-size: 15px; font-weight: 700; }
   .insp-section {
     background: rgba(255,255,255,0.03); border: 1px solid var(--border);
-    border-radius: 11px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    border-top-color: rgba(255,255,255,0.12);
+    border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px;
   }
   .sec-label {
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em;
+    font-family: var(--mono-font);
+    font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
     color: var(--sub); text-transform: uppercase;
     display: flex; justify-content: space-between; align-items: center;
   }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
   .size-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .size-btn {
+    font-family: var(--mono-font);
     border: 1px solid var(--border); background: rgba(255,255,255,0.04);
-    color: var(--text); padding: 6px; border-radius: 7px; font-size: 12px;
+    color: var(--text); padding: 6px; border-radius: 8px; font-size: 11.5px;
     font-weight: 700; cursor: pointer;
   }
-  .size-btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: #7dd3fc; }
+  .size-btn.active { background: var(--accent-soft); border-color: var(--border-hi); color: var(--accent); }
 
   select.field {
     width: 100%; background: #0f1421; color: var(--text);
-    border: 1px solid var(--border); border-radius: 8px;
+    border: 1px solid var(--border); border-radius: 9px;
     padding: 7px 10px; font-size: 12.5px; outline: none; cursor: pointer;
   }
 
@@ -258,6 +290,7 @@
       <span class="brand-dot"></span>
       <h1>FASTMETER STUDIO</h1>
       <span class="stat-pill" id="statPill">Fast & Light</span>
+      <span class="style-pill" id="stylePill">Direct2D</span>
     </div>
     <nav class="nav-tabs">
       <button class="nav-tab active" data-tab="widgets">Widgets</button>
@@ -450,6 +483,52 @@
 
 <script>
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
+
+// Register FastMeter's 4 bundled SIL OFL fonts directly from the loopback binary server
+(function injectBundledFonts() {
+  const fonts = [
+    ['Plus Jakarta Sans', 'PlusJakartaSans-Regular.ttf', 400],
+    ['Plus Jakarta Sans', 'PlusJakartaSans-Bold.ttf', 700],
+    ['Outfit', 'Outfit-Regular.ttf', 400],
+    ['Outfit', 'Outfit-Bold.ttf', 700],
+    ['Figtree', 'Figtree-Regular.ttf', 400],
+    ['Figtree', 'Figtree-Bold.ttf', 700],
+    ['JetBrains Mono', 'JetBrainsMono-Regular.ttf', 400],
+    ['JetBrains Mono', 'JetBrainsMono-Bold.ttf', 700],
+  ];
+  const st = document.createElement('style');
+  st.textContent = fonts.map(([fam, file, wt]) =>
+    `@font-face{font-family:"${fam}";src:url("/api/font?file=${encodeURIComponent(file)}&token=${encodeURIComponent(TOKEN)}") format("truetype");font-weight:${wt};font-style:normal;font-display:swap;}`
+  ).join('\n');
+  document.head.appendChild(st);
+})();
+
+function hexToRgbTriplet(hex) {
+  const h = (hex || '#38BDF8').replace('#', '');
+  if (h.length !== 6) return [56, 189, 248];
+  return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+}
+
+function syncStudioThemeFromWidgets(sys) {
+  if (!sys) return;
+  const root = document.documentElement;
+  const face = sys.active_font || 'Plus Jakarta Sans';
+  root.style.setProperty('--ui-font', `"${face}", "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif`);
+
+  const [r, g, b] = hexToRgbTriplet(sys.active_accent);
+  // Keep accent luminous on Studio's dark canvas even when a light card uses dark charcoal ink
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const [ar, ag, ab] = luma < 95 ? [125, 211, 252] : [r, g, b];
+  root.style.setProperty('--accent', `rgb(${ar}, ${ag}, ${ab})`);
+  root.style.setProperty('--accent-soft', `rgba(${ar}, ${ag}, ${ab}, 0.17)`);
+  root.style.setProperty('--accent-glow', `rgba(${ar}, ${ag}, ${ab}, 0.11)`);
+  root.style.setProperty('--border-hi', `rgba(${ar}, ${ag}, ${ab}, 0.55)`);
+
+  const rad = Math.max(6, Math.min(20, Math.round(sys.active_radius || 14)));
+  root.style.setProperty('--radius', `${rad}px`);
+  const sp = document.getElementById('stylePill');
+  if (sp) sp.textContent = `${face} • D2D`;
+}
 let state = null;
 let curTab = 'widgets';
 let curCat = 'Clock';
@@ -586,6 +665,7 @@ function pushWheelColor(immediate) {
 
 function renderAll() {
   if (!state) return;
+  syncStudioThemeFromWidgets(state.system);
   document.getElementById('statPill').textContent = `${state.system.boot_ms.toFixed(0)}ms • ${state.system.app_mem_mb.toFixed(1)} MB`;
   if (state.system.global_scale) {
     document.getElementById('globalScaleSelect').value = state.system.global_scale.toFixed(2);
@@ -614,7 +694,10 @@ function renderAll() {
     const isActive = owner && owner.active_variant === v.id && (owner.size || 'M') === curSize;
     const card = document.createElement('div');
     card.className = 'widget-card' + (isActive ? ' active' : '');
-    const wrapCls = (v.tag === 'Zen' || v.tag === 'Cozy') ? 'thumb-wrap light' : (v.tag === 'Glass' ? 'thumb-wrap glass' : 'thumb-wrap');
+    const wrapCls = v.tag === 'Zen' ? 'thumb-wrap light'
+      : v.tag === 'Cozy' ? 'thumb-wrap cozy'
+      : v.tag === 'Glass' ? 'thumb-wrap glass'
+      : 'thumb-wrap';
     card.innerHTML = `
       <div class="${wrapCls}">
         <img src="/api/thumb/widget?id=${encodeURIComponent(v.id)}&size=${encodeURIComponent(curSize)}&token=${encodeURIComponent(TOKEN)}" alt="${v.name}" />

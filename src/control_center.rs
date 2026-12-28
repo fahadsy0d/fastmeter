@@ -1,7 +1,9 @@
-//! Fast, native GDI+ Control Center dashboard for switching wallpapers, widgets, sizes, and settings.
+//! Fast, native Direct2D + DirectWrite Control Center dashboard for switching wallpapers,
+//! widgets, sizes, and settings with typography matched to the active Desktop Look.
 
+use crate::d2d::D2dFrame;
 use crate::desktop_host::PauseReason;
-use crate::renderer::{draw_rounded_box, GpBrush, GpGraphics, GpPath, RenderCache};
+use crate::renderer::RenderCache;
 use crate::skin::{Align, Color, FontWeight, SkinConfig};
 use crate::styles::{
     StyleTag, ThumbImage, WidgetCategory, WidgetSize, DESKTOP_LOOKS, FONT_CHOICES, WIDGET_VARIANTS,
@@ -160,11 +162,20 @@ pub fn render_control_center(
     cache: &mut RenderCache,
 ) {
     cc.hit_boxes.clear();
-    cc.surface.clear();
+    let Some(engine) = cache.ensure_d2d() else {
+        cc.surface.clear();
+        return;
+    };
+    let ui_font = if vm.active_font.is_empty() {
+        "Plus Jakarta Sans"
+    } else {
+        vm.active_font
+    };
     {
-        let Some(g) = GpGraphics::from_hdc(cc.surface.hdc) else {
+        let Some(mut g) = engine.begin_frame(&mut cc.surface) else {
             return;
         };
+    let cache = ui_font;
     let s = cc.dpi_scale;
     let w = CC_WIDTH as f32;
     let h = CC_HEIGHT as f32;
@@ -198,7 +209,7 @@ pub fn render_control_center(
 
     // Brand header
     draw_text(
-        &g,
+        &mut g,
         cache,
         "FASTMETER",
         22.0,
@@ -212,7 +223,7 @@ pub fn render_control_center(
         Align::Near,
     );
     draw_text(
-        &g,
+        &mut g,
         cache,
         &format!("Control Center • {:.0}ms", vm.boot_ms),
         22.0,
@@ -261,7 +272,7 @@ pub fn render_control_center(
             1.0 * s,
         );
         draw_text(
-            &g,
+            &mut g,
             cache,
             label,
             28.0,
@@ -289,7 +300,7 @@ pub fn render_control_center(
 
     // Sidebar bottom quick actions
     draw_pill_button(
-        &g,
+        &mut g,
         cache,
         cc,
         16.0,
@@ -302,7 +313,7 @@ pub fn render_control_center(
         CcAction::TogglePeek,
     );
     draw_pill_button(
-        &g,
+        &mut g,
         cache,
         cc,
         16.0,
@@ -323,7 +334,7 @@ pub fn render_control_center(
         CcTab::System => "Shortcuts & System",
     };
     draw_text(
-        &g,
+        &mut g,
         cache,
         page_title,
         176.0,
@@ -356,7 +367,7 @@ pub fn render_control_center(
         0.0,
     );
     draw_text(
-        &g,
+        &mut g,
         cache,
         "×",
         close_x,
@@ -399,16 +410,16 @@ pub fn render_control_center(
 
     match vm.tab {
         CcTab::Looks => {
-            cc.max_scroll = render_looks_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_looks_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
         CcTab::Wallpapers => {
-            cc.max_scroll = render_wallpapers_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_wallpapers_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
         CcTab::Widgets => {
-            cc.max_scroll = render_widgets_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_widgets_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
         CcTab::System => {
-            cc.max_scroll = render_system_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_system_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
     }
     cc.clip_y = None;
@@ -421,8 +432,8 @@ pub fn render_control_center(
 
 #[allow(clippy::too_many_arguments)]
 fn render_looks_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -511,16 +522,7 @@ fn render_looks_tab(
     let mut cur_y = y + 90.0 - vm.scroll_y;
 
     cc.clip_y = Some((clip_top, clip_bottom));
-    unsafe {
-        GdipSetClipRect(
-            g.0,
-            (x - 2.0) * s,
-            clip_top * s,
-            (w + 4.0) * s,
-            (clip_bottom - clip_top) * s,
-            COMBINE_MODE_REPLACE,
-        );
-    }
+    g.push_clip_rect((x - 2.0) * s, clip_top * s, (w + 4.0) * s, (clip_bottom - clip_top) * s);
 
     let col_w = (w - 12.0) * 0.5;
     let card_h = 68.0f32;
@@ -659,7 +661,7 @@ fn render_looks_tab(
     cur_y += (look_rows as f32) * (card_h + 8.0) + 4.0;
 
     cc.clip_y = None;
-    unsafe { GdipResetClip(g.0) };
+    g.pop_clip_rect();
 
     let content_bottom = cur_y + vm.scroll_y;
     let max_scroll = (content_bottom - clip_bottom).max(0.0);
@@ -677,8 +679,8 @@ fn render_looks_tab(
 
 #[allow(clippy::too_many_arguments)]
 fn render_wallpapers_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -817,16 +819,7 @@ fn render_wallpapers_tab(
     let rows = vm.wp_files.len().div_ceil(2);
 
     cc.clip_y = Some((clip_top, clip_bottom));
-    unsafe {
-        GdipSetClipRect(
-            g.0,
-            (x - 2.0) * s,
-            clip_top * s,
-            (w + 4.0) * s,
-            (clip_bottom - clip_top) * s,
-            COMBINE_MODE_REPLACE,
-        );
-    }
+    g.push_clip_rect((x - 2.0) * s, clip_top * s, (w + 4.0) * s, (clip_bottom - clip_top) * s);
 
     for (idx, fname) in vm.wp_files.iter().enumerate() {
         let col = idx % 2;
@@ -870,31 +863,19 @@ fn render_wallpapers_tab(
         let thumb_w = 78.0;
         let thumb_h = 52.0;
         if let Some(thumb) = vm.wp_thumbs.get(fname) {
-            if let Some(img_ptr) = cache.get_thumb_image(fname, thumb) {
-                if let Some(clip_path) =
-                    GpPath::rounded_rect(thumb_x * s, thumb_y * s, thumb_w * s, thumb_h * s, 7.0 * s)
-                {
-                    unsafe {
-                        // Intersect with outer scroll clip so scrolled cards never bleed over header.
-                        GdipSetClipPath(g.0, clip_path.0, 1 /* COMBINE_MODE_INTERSECT */);
-                        GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-                        GdipDrawImageRectI(
-                            g.0,
-                            img_ptr,
-                            (thumb_x * s).round() as i32,
-                            (thumb_y * s).round() as i32,
-                            (thumb_w * s).round().max(1.0) as i32,
-                            (thumb_h * s).round().max(1.0) as i32,
-                        );
-                        GdipSetClipRect(
-                            g.0,
-                            (x - 2.0) * s,
-                            clip_top * s,
-                            (w + 4.0) * s,
-                            (clip_bottom - clip_top) * s,
-                            COMBINE_MODE_REPLACE,
-                        );
-                    }
+            if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap(fname, thumb) {
+                if g.push_rounded_clip(thumb_x * s, thumb_y * s, thumb_w * s, thumb_h * s, 7.0 * s) {
+                    g.draw_bitmap_cover(
+                        bmp,
+                        thumb_x * s,
+                        thumb_y * s,
+                        thumb_w * s,
+                        thumb_h * s,
+                        bw,
+                        bh,
+                        1.0,
+                    );
+                    g.pop_layer();
                     draw_rounded_box(
                         g,
                         thumb_x * s,
@@ -1025,7 +1006,7 @@ fn render_wallpapers_tab(
     cur_y += 42.0;
 
     cc.clip_y = None;
-    unsafe { GdipResetClip(g.0) };
+    g.pop_clip_rect();
 
     let content_bottom = cur_y + vm.scroll_y;
     let max_scroll = (content_bottom - clip_bottom).max(0.0);
@@ -1035,8 +1016,8 @@ fn render_wallpapers_tab(
 
 #[allow(clippy::too_many_arguments)]
 fn render_widgets_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -1111,16 +1092,12 @@ fn render_widgets_tab(
     let clip_top = y + 68.0;
     let clip_bottom = CC_HEIGHT as f32 - 14.0;
     cc.clip_y = Some((clip_top, clip_bottom));
-    unsafe {
-        GdipSetClipRect(
-            g.0,
-            (x - 2.0) * s,
-            clip_top * s,
-            (gallery_w + 4.0) * s,
-            (clip_bottom - clip_top) * s,
-            COMBINE_MODE_REPLACE,
-        );
-    }
+    g.push_clip_rect(
+        (x - 2.0) * s,
+        clip_top * s,
+        (gallery_w + 4.0) * s,
+        (clip_bottom - clip_top) * s,
+    );
 
     let filtered: Vec<_> = WIDGET_VARIANTS
         .iter()
@@ -1206,7 +1183,7 @@ fn render_widgets_tab(
                 v.id,
                 if vm.match_wallpaper_colors { "m" } else { "d" }
             );
-            if let Some(img_ptr) = cache.get_thumb_image(&cache_key, thumb) {
+            if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap(&cache_key, thumb) {
                 let tw = thumb.width.max(1) as f32;
                 let th = thumb.height.max(1) as f32;
                 let avail_w = (pw - 12.0).max(8.0);
@@ -1216,29 +1193,20 @@ fn render_widgets_tab(
                 let dh = th * fit;
                 let dx = px + (pw - dw) * 0.5;
                 let dy = py + (ph - dh) * 0.5;
-                if let Some(clip_path) =
-                    GpPath::rounded_rect(px * s, py * s, pw * s, ph * s, 9.0 * s)
-                {
-                    unsafe {
-                        GdipSetClipPath(g.0, clip_path.0, 1 /* COMBINE_MODE_INTERSECT */);
-                        GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-                        GdipDrawImageRectI(
-                            g.0,
-                            img_ptr,
-                            (dx * s).round() as i32,
-                            (dy * s).round() as i32,
-                            (dw * s).round().max(1.0) as i32,
-                            (dh * s).round().max(1.0) as i32,
-                        );
-                        GdipSetClipRect(
-                            g.0,
-                            (x - 2.0) * s,
-                            clip_top * s,
-                            (gallery_w + 4.0) * s,
-                            (clip_bottom - clip_top) * s,
-                            COMBINE_MODE_REPLACE,
-                        );
-                    }
+                if g.push_rounded_clip(px * s, py * s, pw * s, ph * s, 9.0 * s) {
+                    g.draw_bitmap_region(
+                        bmp,
+                        dx * s,
+                        dy * s,
+                        dw * s,
+                        dh * s,
+                        0.0,
+                        0.0,
+                        bw as f32,
+                        bh as f32,
+                        1.0,
+                    );
+                    g.pop_layer();
                 }
             }
         }
@@ -1299,7 +1267,7 @@ fn render_widgets_tab(
     cur_y += (rows as f32) * (card_h + 10.0) + 8.0;
 
     cc.clip_y = None;
-    unsafe { GdipResetClip(g.0) };
+    g.pop_clip_rect();
 
     let content_bottom = cur_y + vm.scroll_y;
     let max_scroll = (content_bottom - clip_bottom).max(0.0);
@@ -1476,18 +1444,19 @@ fn render_widgets_tab(
     let wheel_y = iy;
     cc.color_wheel_rect = Some((wheel_x, wheel_y, wheel_d, wheel_d));
     if let Some(wheel_img) = vm.color_wheel {
-        if let Some(img_ptr) = cache.get_thumb_image("cc:color_wheel", wheel_img) {
-            unsafe {
-                GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-                GdipDrawImageRectI(
-                    g.0,
-                    img_ptr,
-                    (wheel_x * s).round() as i32,
-                    (wheel_y * s).round() as i32,
-                    (wheel_d * s).round() as i32,
-                    (wheel_d * s).round() as i32,
-                );
-            }
+        if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap("cc:color_wheel", wheel_img) {
+            g.draw_bitmap_region(
+                bmp,
+                wheel_x * s,
+                wheel_y * s,
+                wheel_d * s,
+                wheel_d * s,
+                0.0,
+                0.0,
+                bw as f32,
+                bh as f32,
+                1.0,
+            );
         }
     }
     iy += wheel_d + 12.0;
@@ -1608,8 +1577,8 @@ fn render_widgets_tab(
 
 #[allow(clippy::too_many_arguments)]
 fn render_system_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -1893,8 +1862,23 @@ fn render_system_tab(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_rounded_box(
+    g: &D2dFrame<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    fill: Color,
+    stroke: Color,
+    stroke_w: f32,
+) {
+    g.draw_rounded_box(x, y, w, h, radius, fill, stroke, stroke_w);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_wallpaper_swatch(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -1936,36 +1920,14 @@ fn draw_wallpaper_swatch(
     };
 
     draw_rounded_box(g, x * s, y * s, w * s, h * s, 9.0 * s, bg, Color::TRANSPARENT, 0.0);
-    if let Some(b1) = GpBrush::solid(c1) {
-        unsafe {
-            GdipFillRectangle(
-                g.0,
-                b1.0,
-                (x + 7.0) * s,
-                (y + 12.0) * s,
-                16.0 * s,
-                16.0 * s,
-            );
-        }
-    }
-    if let Some(b2) = GpBrush::solid(c2) {
-        unsafe {
-            GdipFillRectangle(
-                g.0,
-                b2.0,
-                (x + 21.0) * s,
-                (y + 18.0) * s,
-                16.0 * s,
-                16.0 * s,
-            );
-        }
-    }
+    g.fill_rounded_rect((x + 7.0) * s, (y + 12.0) * s, 16.0 * s, 16.0 * s, 4.0 * s, c1);
+    g.fill_rounded_rect((x + 21.0) * s, (y + 18.0) * s, 16.0 * s, 16.0 * s, 4.0 * s, c2);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_toggle_row(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -2005,7 +1967,7 @@ fn draw_toggle_row(
 }
 
 fn draw_toggle_switch(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -2040,7 +2002,7 @@ fn draw_toggle_switch(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_scrollbar(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     x: f32,
     y: f32,
     track_h: f32,
@@ -2081,8 +2043,8 @@ fn draw_scrollbar(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_pill_button(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -2138,8 +2100,8 @@ fn draw_pill_button(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_text(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     text: &str,
     x: f32,
     y: f32,
@@ -2170,8 +2132,8 @@ fn draw_text(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_text_aligned(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     text: &str,
     x: f32,
     y: f32,
@@ -2187,30 +2149,22 @@ fn draw_text_aligned(
     if text.is_empty() || color.alpha() == 0 {
         return;
     }
-    if let (Some(font), Some(sf), Some(brush)) = (
-        cache.get_font("Segoe UI", pt * 1.3333 * s, weight),
-        cache.get_format(h_align, v_align),
-        cache.get_brush(color),
-    ) {
-        let wide = to_wide(text);
-        let rect = RectF {
-            X: x * s,
-            Y: y * s,
-            Width: w * s,
-            Height: h * s,
-        };
-        unsafe {
-            GdipDrawString(
-                g.0,
-                wide.as_ptr(),
-                (wide.len() as i32) - 1,
-                font,
-                &rect,
-                sf,
-                brush,
-            );
-        }
-    }
+    let wrap = h > pt * 2.2;
+    g.draw_text(
+        text,
+        x * s,
+        y * s,
+        w * s,
+        h * s,
+        cache,
+        pt * 1.3333 * s,
+        weight,
+        color,
+        h_align,
+        v_align,
+        0.0,
+        wrap,
+    );
 }
 
 #[cfg(test)]

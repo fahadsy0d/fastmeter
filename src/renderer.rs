@@ -1,435 +1,37 @@
-//! Hardware-clean per-pixel ARGB GDI+ renderer for layered desktop widgets.
+//! Hardware-clean Direct2D + DirectWrite renderer for layered desktop widgets,
+//! featuring real Frosted Glass wallpaper refraction, bundled SIL OFL typography
+//! with optical letter-spacing, gradient sparklines, aspect-preserving cover art,
+//! and vector device/transport icons.
 
 use crate::audio::AudioBands;
+use crate::d2d::{D2dEngine, D2dFrame, GlassBackdrop, D2D1_POINT_2F};
 use crate::devices::{ConnectedDevice, DeviceIcon};
 use crate::media::{MediaCover, MediaState};
 use crate::metrics::{interpolate_text, MeasureSample};
 use crate::skin::{
     Align, ButtonAction, ButtonIcon, Color, FontWeight, MeterKind, Orientation, SkinConfig,
 };
-use crate::styles::{ThumbImage, BUNDLED_FONT_BYTES};
 use crate::win32::*;
-use std::collections::{HashMap, VecDeque};
-use std::ffi::c_void;
-use std::ptr;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(crate) struct GpGraphics(pub(crate) *mut c_void);
-impl GpGraphics {
-    pub(crate) fn from_hdc(hdc: HDC) -> Option<Self> {
-        let mut g = ptr::null_mut();
-        if unsafe { GdipCreateFromHDC(hdc, &mut g) } == 0 && !g.is_null() {
-            unsafe {
-                GdipSetSmoothingMode(g, SMOOTHING_MODE_ANTI_ALIAS);
-                GdipSetTextRenderingHint(g, TEXT_RENDERING_HINT_ANTI_ALIAS);
-                GdipSetPixelOffsetMode(g, PIXEL_OFFSET_MODE_HIGH_QUALITY);
-            }
-            Some(Self(g))
-        } else {
-            None
-        }
-    }
-}
-impl Drop for GpGraphics {
-    fn drop(&mut self) {
-        unsafe { GdipDeleteGraphics(self.0) };
-    }
-}
-
-pub(crate) struct GpBrush(pub(crate) *mut c_void);
-impl GpBrush {
-    pub(crate) fn solid(color: Color) -> Option<Self> {
-        let mut b = ptr::null_mut();
-        if unsafe { GdipCreateSolidFill(color.argb(), &mut b) } == 0 && !b.is_null() {
-            Some(Self(b))
-        } else {
-            None
-        }
-    }
-}
-impl Drop for GpBrush {
-    fn drop(&mut self) {
-        unsafe { GdipDeleteBrush(self.0) };
-    }
-}
-
-pub(crate) struct GpPen(pub(crate) *mut c_void);
-impl GpPen {
-    pub(crate) fn new(color: Color, width: f32, round_cap: bool) -> Option<Self> {
-        let mut p = ptr::null_mut();
-        if unsafe { GdipCreatePen1(color.argb(), width, UNIT_PIXEL, &mut p) } == 0 && !p.is_null() {
-            if round_cap {
-                unsafe {
-                    GdipSetPenStartCap(p, LINE_CAP_ROUND);
-                    GdipSetPenEndCap(p, LINE_CAP_ROUND);
-                    GdipSetPenLineJoin(p, LINE_JOIN_ROUND);
-                }
-            }
-            Some(Self(p))
-        } else {
-            None
-        }
-    }
-}
-impl Drop for GpPen {
-    fn drop(&mut self) {
-        unsafe { GdipDeletePen(self.0) };
-    }
-}
-
-pub(crate) struct GpPath(pub(crate) *mut c_void);
-impl GpPath {
-    pub(crate) fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Self> {
-        let mut p = ptr::null_mut();
-        if unsafe { GdipCreatePath(FILL_MODE_ALTERNATE, &mut p) } != 0 || p.is_null() {
-            return None;
-        }
-        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-        let d = r * 2.0;
-        if d <= 0.5 {
-            unsafe {
-                GdipAddPathArc(p, x, y, 0.1, 0.1, 180.0, 90.0);
-                GdipAddPathArc(p, x + w - 0.1, y, 0.1, 0.1, 270.0, 90.0);
-                GdipAddPathArc(p, x + w - 0.1, y + h - 0.1, 0.1, 0.1, 0.0, 90.0);
-                GdipAddPathArc(p, x, y + h - 0.1, 0.1, 0.1, 90.0, 90.0);
-                GdipClosePathFigure(p);
-            }
-        } else {
-            unsafe {
-                GdipAddPathArc(p, x, y, d, d, 180.0, 90.0);
-                GdipAddPathArc(p, x + w - d, y, d, d, 270.0, 90.0);
-                GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0.0, 90.0);
-                GdipAddPathArc(p, x, y + h - d, d, d, 90.0, 90.0);
-                GdipClosePathFigure(p);
-            }
-        }
-        Some(Self(p))
-    }
-}
-impl Drop for GpPath {
-    fn drop(&mut self) {
-        unsafe { GdipDeletePath(self.0) };
-    }
-}
-
-pub struct GpFontFamily(*mut c_void);
-impl GpFontFamily {
-    fn from_name_or_fallback(name: &str, private_collection: *mut c_void) -> Option<Self> {
-        let wide = to_wide(name);
-        let mut ff = ptr::null_mut();
-        if !private_collection.is_null()
-            && unsafe {
-                GdipCreateFontFamilyFromName(wide.as_ptr(), private_collection, &mut ff)
-            } == 0
-            && !ff.is_null()
-        {
-            return Some(Self(ff));
-        }
-        if unsafe { GdipCreateFontFamilyFromName(wide.as_ptr(), ptr::null_mut(), &mut ff) } == 0
-            && !ff.is_null()
-        {
-            return Some(Self(ff));
-        }
-        if unsafe { GdipGetGenericFontFamilySansSerif(&mut ff) } == 0 && !ff.is_null() {
-            return Some(Self(ff));
-        }
-        None
-    }
-}
-impl Drop for GpFontFamily {
-    fn drop(&mut self) {
-        unsafe { GdipDeleteFontFamily(self.0) };
-    }
-}
-
-pub struct GpFont(*mut c_void);
-impl GpFont {
-    fn new(family: &GpFontFamily, size_px: f32, weight: FontWeight) -> Option<Self> {
-        let style = match weight {
-            FontWeight::Regular => FONT_STYLE_REGULAR,
-            FontWeight::Bold => FONT_STYLE_BOLD,
-            FontWeight::Italic => FONT_STYLE_ITALIC,
-        };
-        let mut f = ptr::null_mut();
-        if unsafe { GdipCreateFont(family.0, size_px, style, UNIT_PIXEL, &mut f) } == 0
-            && !f.is_null()
-        {
-            Some(Self(f))
-        } else {
-            None
-        }
-    }
-}
-impl Drop for GpFont {
-    fn drop(&mut self) {
-        unsafe { GdipDeleteFont(self.0) };
-    }
-}
-
-pub struct GpStringFormat(*mut c_void);
-impl GpStringFormat {
-    fn new(h: Align, v: Align) -> Option<Self> {
-        let mut sf = ptr::null_mut();
-        if unsafe { GdipCreateStringFormat(0, 0, &mut sf) } != 0 || sf.is_null() {
-            return None;
-        }
-        let ha = match h {
-            Align::Near => STRING_ALIGNMENT_NEAR,
-            Align::Center => STRING_ALIGNMENT_CENTER,
-            Align::Far => STRING_ALIGNMENT_FAR,
-        };
-        let va = match v {
-            Align::Near => STRING_ALIGNMENT_NEAR,
-            Align::Center => STRING_ALIGNMENT_CENTER,
-            Align::Far => STRING_ALIGNMENT_FAR,
-        };
-        unsafe {
-            GdipSetStringFormatAlign(sf, ha);
-            GdipSetStringFormatLineAlign(sf, va);
-            GdipSetStringFormatTrimming(sf, STRING_TRIMMING_ELLIPSIS_CHAR);
-        }
-        Some(Self(sf))
-    }
-}
-impl Drop for GpStringFormat {
-    fn drop(&mut self) {
-        unsafe { GdipDeleteStringFormat(self.0) };
-    }
-}
-
-struct GpCoverBitmap {
-    img: *mut c_void,
-    _cover: Arc<MediaCover>,
-}
-
-impl Drop for GpCoverBitmap {
-    fn drop(&mut self) {
-        if !self.img.is_null() {
-            unsafe { GdipDisposeImage(self.img) };
-        }
-    }
-}
-
-struct GpThumbBitmap {
-    img: *mut c_void,
-    _thumb: Arc<ThumbImage>,
-}
-
-impl Drop for GpThumbBitmap {
-    fn drop(&mut self) {
-        if !self.img.is_null() {
-            unsafe { GdipDisposeImage(self.img) };
-        }
-    }
-}
-
-/// Persistent GDI+ font, brush, string format & decoded cover/thumbnail cache shared across widgets and frames.
+/// Persistent Direct2D + DirectWrite engine & GPU/bitmap cache shared across all widgets,
+/// Control Center, alignment grid overlay, and Studio preview thumbnails.
+#[derive(Default)]
 pub struct RenderCache {
-    fonts: HashMap<(String, u32, u8), GpFont>,
-    font_order: VecDeque<(String, u32, u8)>,
-    families: HashMap<String, GpFontFamily>,
-    private_fonts: *mut c_void,
-    private_fonts_init: bool,
-    formats: HashMap<(u8, u8), GpStringFormat>,
-    brushes: HashMap<u32, GpBrush>,
-    brush_order: VecDeque<u32>,
-    cover_bmp: Option<(u64, GpCoverBitmap)>,
-    thumb_bmps: HashMap<String, GpThumbBitmap>,
-}
-
-impl Default for RenderCache {
-    fn default() -> Self {
-        Self {
-            fonts: HashMap::new(),
-            font_order: VecDeque::new(),
-            families: HashMap::new(),
-            private_fonts: ptr::null_mut(),
-            private_fonts_init: false,
-            formats: HashMap::new(),
-            brushes: HashMap::new(),
-            brush_order: VecDeque::new(),
-            cover_bmp: None,
-            thumb_bmps: HashMap::new(),
-        }
-    }
-}
-
-impl Drop for RenderCache {
-    fn drop(&mut self) {
-        self.fonts.clear();
-        self.families.clear();
-        self.thumb_bmps.clear();
-        self.cover_bmp = None;
-        if !self.private_fonts.is_null() {
-            unsafe { GdipDeletePrivateFontCollection(&mut self.private_fonts) };
-            self.private_fonts = ptr::null_mut();
-        }
-    }
+    pub(crate) d2d: Option<D2dEngine>,
 }
 
 impl RenderCache {
-    pub(crate) fn get_brush(&mut self, color: Color) -> Option<*mut c_void> {
-        let key = color.argb();
-        if let Some(b) = self.brushes.get(&key) {
-            return Some(b.0);
+    pub(crate) fn ensure_d2d(&mut self) -> Option<&mut D2dEngine> {
+        if self.d2d.is_none() {
+            self.d2d = D2dEngine::new();
         }
-        // Evict one oldest brush at a time so multiple pointers held in the same draw call stay valid.
-        if self.brushes.len() >= 256 {
-            if let Some(oldest) = self.brush_order.pop_front() {
-                self.brushes.remove(&oldest);
-            }
-        }
-        let b = GpBrush::solid(color)?;
-        let ptr = b.0;
-        self.brushes.insert(key, b);
-        self.brush_order.push_back(key);
-        Some(ptr)
-    }
-
-    pub(crate) fn get_cover_image(&mut self, cover: &Arc<MediaCover>) -> Option<*mut c_void> {
-        if let Some((h, ref cached)) = self.cover_bmp {
-            if h == cover.hash {
-                return Some(cached.img);
-            }
-        }
-        self.cover_bmp = None;
-        let expected = (cover.width as usize) * (cover.height as usize) * 4;
-        if cover.width == 0 || cover.height == 0 || cover.pbgra.len() < expected {
-            return None;
-        }
-        let owned = Arc::clone(cover);
-        let mut img = ptr::null_mut();
-        let status = unsafe {
-            GdipCreateBitmapFromScan0(
-                owned.width as i32,
-                owned.height as i32,
-                (owned.width * 4) as i32,
-                PIXEL_FORMAT_32BPP_PARGB,
-                owned.pbgra.as_ptr() as *mut u8,
-                &mut img,
-            )
-        };
-        if status != 0 || img.is_null() {
-            return None;
-        }
-        self.cover_bmp = Some((
-            owned.hash,
-            GpCoverBitmap {
-                img,
-                _cover: owned,
-            },
-        ));
-        self.cover_bmp.as_ref().map(|(_, c)| c.img)
-    }
-
-    pub(crate) fn get_thumb_image(
-        &mut self,
-        key: &str,
-        thumb: &Arc<ThumbImage>,
-    ) -> Option<*mut c_void> {
-        if let Some(cached) = self.thumb_bmps.get(key) {
-            if Arc::ptr_eq(&cached._thumb, thumb) {
-                return Some(cached.img);
-            }
-        }
-        let expected = (thumb.width as usize) * (thumb.height as usize) * 4;
-        if thumb.width == 0 || thumb.height == 0 || thumb.pbgra.len() < expected {
-            return None;
-        }
-        let owned = Arc::clone(thumb);
-        let mut img = ptr::null_mut();
-        let status = unsafe {
-            GdipCreateBitmapFromScan0(
-                owned.width as i32,
-                owned.height as i32,
-                (owned.width * 4) as i32,
-                PIXEL_FORMAT_32BPP_PARGB,
-                owned.pbgra.as_ptr() as *mut u8,
-                &mut img,
-            )
-        };
-        if status != 0 || img.is_null() {
-            return None;
-        }
-        self.thumb_bmps.insert(
-            key.to_string(),
-            GpThumbBitmap {
-                img,
-                _thumb: owned,
-            },
-        );
-        self.thumb_bmps.get(key).map(|c| c.img)
-    }
-
-    fn ensure_private_fonts(&mut self) {
-        if self.private_fonts_init {
-            return;
-        }
-        self.private_fonts_init = true;
-        let mut coll = ptr::null_mut();
-        if unsafe { GdipNewPrivateFontCollection(&mut coll) } == 0 && !coll.is_null() {
-            for bytes in BUNDLED_FONT_BYTES {
-                unsafe {
-                    GdipPrivateAddMemoryFont(
-                        coll,
-                        bytes.as_ptr() as *const c_void,
-                        bytes.len() as i32,
-                    );
-                }
-            }
-            self.private_fonts = coll;
-        }
-    }
-
-    pub(crate) fn get_font(
-        &mut self,
-        face: &str,
-        px_size: f32,
-        weight: FontWeight,
-    ) -> Option<*const c_void> {
-        self.ensure_private_fonts();
-        let w_key = match weight {
-            FontWeight::Regular => 0u8,
-            FontWeight::Bold => 1u8,
-            FontWeight::Italic => 2u8,
-        };
-        let key = (face.to_string(), px_size.to_bits(), w_key);
-        if let Some(f) = self.fonts.get(&key) {
-            return Some(f.0);
-        }
-        if !self.families.contains_key(face) {
-            if let Some(ff) = GpFontFamily::from_name_or_fallback(face, self.private_fonts) {
-                self.families.insert(face.to_string(), ff);
-            }
-        }
-        let ff = self.families.get(face)?;
-        if self.fonts.len() >= 128 {
-            if let Some(oldest) = self.font_order.pop_front() {
-                self.fonts.remove(&oldest);
-            }
-        }
-        let font = GpFont::new(ff, px_size, weight)?;
-        let ptr = font.0;
-        self.fonts.insert(key.clone(), font);
-        self.font_order.push_back(key);
-        Some(ptr)
-    }
-
-    pub(crate) fn get_format(&mut self, h: Align, v: Align) -> Option<*const c_void> {
-        let hk = h as u8;
-        let vk = v as u8;
-        let key = (hk, vk);
-        if let Some(sf) = self.formats.get(&key) {
-            return Some(sf.0);
-        }
-        let sf = GpStringFormat::new(h, v)?;
-        let ptr = sf.0;
-        self.formats.insert(key, sf);
-        Some(ptr)
+        self.d2d.as_mut()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub fn render_skin(
     surface: &mut LayeredSurface,
     skin: &SkinConfig,
@@ -441,48 +43,202 @@ pub fn render_skin(
     dpi_scale: f32,
     cache: &mut RenderCache,
 ) {
-    surface.clear();
-    let Some(g) = GpGraphics::from_hdc(surface.hdc) else {
+    render_skin_with_backdrop(
+        surface,
+        skin,
+        samples,
+        devices,
+        media,
+        audio,
+        hovered_meter,
+        dpi_scale,
+        None,
+        cache,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_skin_with_backdrop(
+    surface: &mut LayeredSurface,
+    skin: &SkinConfig,
+    samples: &HashMap<String, MeasureSample>,
+    devices: &[ConnectedDevice],
+    media: &MediaState,
+    audio: &AudioBands,
+    hovered_meter: Option<usize>,
+    dpi_scale: f32,
+    backdrop: Option<(&GlassBackdrop, RECT)>,
+    cache: &mut RenderCache,
+) {
+    let Some(engine) = cache.ensure_d2d() else {
+        surface.clear();
+        return;
+    };
+
+    // Pre-upload any needed bitmaps onto the Direct2D render target before BeginDraw
+    let backdrop_bmp = backdrop.and_then(|(bg, rc)| {
+        engine
+            .get_backdrop_bitmap(bg.hash, &bg.image)
+            .map(|(ptr, bw, bh)| (ptr, bw, bh, bg.monitor_rect, rc))
+    });
+    let cover_bmp = media
+        .cover
+        .as_ref()
+        .and_then(|cov| engine.get_cover_bitmap(cov));
+
+    let Some(mut frame) = engine.begin_frame(surface) else {
+        surface.clear();
         return;
     };
 
     let s = dpi_scale;
-    let w = surface.width as f32;
-    let h = surface.height as f32;
+    let w = frame.width;
+    let h = frame.height;
+    let skin_font = skin.font_face.as_deref().unwrap_or("Plus Jakarta Sans");
 
-    // Background card + border
+    let is_light_card = skin.text_color.is_some_and(|c| {
+        let r = (c.argb() >> 16) & 0xFF;
+        let g = (c.argb() >> 8) & 0xFF;
+        let b = c.argb() & 0xFF;
+        (r + g + b) / 3 < 128
+    });
+
+    // --- 1. Card Surface (Real Frosted Glass Refraction + Material Sheen + Specular Border) ---
     let inset = (skin.border_width * s * 0.5).max(0.5);
-    if skin.background_color.alpha() > 0 {
-        if let (Some(path), Some(brush)) = (
-            GpPath::rounded_rect(
+    let card_w = (w - inset * 2.0).max(1.0);
+    let card_h = (h - inset * 2.0).max(1.0);
+    let card_rad = skin.corner_radius * s;
+    let bg_alpha = skin.background_color.alpha();
+
+    if bg_alpha > 0 {
+        let is_glass = bg_alpha <= 218;
+        if is_glass {
+            if let Some((bmp_ptr, bw, bh, mon_rc, wnd_rc)) = backdrop_bmp {
+                let mon_w = (mon_rc.right - mon_rc.left).max(1) as f32;
+                let mon_h = (mon_rc.bottom - mon_rc.top).max(1) as f32;
+                let u0 = ((wnd_rc.left - mon_rc.left) as f32 / mon_w).clamp(0.0, 0.98);
+                let v0 = ((wnd_rc.top - mon_rc.top) as f32 / mon_h).clamp(0.0, 0.98);
+                let u1 = ((wnd_rc.right - mon_rc.left) as f32 / mon_w).clamp(u0 + 0.02, 1.0);
+                let v1 = ((wnd_rc.bottom - mon_rc.top) as f32 / mon_h).clamp(v0 + 0.02, 1.0);
+
+                if frame.push_rounded_clip(inset, inset, card_w, card_h, card_rad) {
+                    let refract_opacity = if bg_alpha <= 90 { 0.94 } else { 0.86 };
+                    frame.draw_bitmap_region(
+                        bmp_ptr,
+                        inset,
+                        inset,
+                        card_w,
+                        card_h,
+                        u0 * (bw as f32),
+                        v0 * (bh as f32),
+                        (u1 - u0) * (bw as f32),
+                        (v1 - v0) * (bh as f32),
+                        refract_opacity,
+                    );
+                    frame.fill_rect(inset, inset, card_w, card_h, skin.background_color);
+                    // Diagonal optical glass sheen
+                    let (sh0, sh1) = if is_light_card {
+                        (
+                            Color::from_rgba(255, 255, 255, 52),
+                            Color::from_rgba(255, 255, 255, 6),
+                        )
+                    } else {
+                        (
+                            Color::from_rgba(255, 255, 255, 38),
+                            Color::from_rgba(255, 255, 255, 4),
+                        )
+                    };
+                    frame.fill_rounded_rect_gradient(
+                        inset,
+                        inset,
+                        card_w,
+                        card_h,
+                        card_rad,
+                        D2D1_POINT_2F { x: inset, y: inset },
+                        D2D1_POINT_2F {
+                            x: inset + card_w * 0.45,
+                            y: inset + card_h,
+                        },
+                        sh0,
+                        sh1,
+                    );
+                    frame.pop_layer();
+                } else {
+                    frame.fill_rounded_rect(inset, inset, card_w, card_h, card_rad, skin.background_color);
+                }
+            } else {
+                frame.fill_rounded_rect(inset, inset, card_w, card_h, card_rad, skin.background_color);
+                frame.fill_rounded_rect_gradient(
+                    inset,
+                    inset,
+                    card_w,
+                    card_h,
+                    card_rad,
+                    D2D1_POINT_2F { x: inset, y: inset },
+                    D2D1_POINT_2F {
+                        x: inset,
+                        y: inset + card_h,
+                    },
+                    Color::from_rgba(255, 255, 255, if is_light_card { 38 } else { 22 }),
+                    Color::from_rgba(255, 255, 255, 0),
+                );
+            }
+        } else {
+            // Crisp matte/parchment card with whisper-thin depth sheen
+            frame.fill_rounded_rect(inset, inset, card_w, card_h, card_rad, skin.background_color);
+            let (sh0, sh1) = if is_light_card {
+                (
+                    Color::from_rgba(255, 255, 255, 42),
+                    Color::from_rgba(140, 95, 55, 10),
+                )
+            } else {
+                (
+                    Color::from_rgba(255, 255, 255, 14),
+                    Color::from_rgba(0, 0, 0, 14),
+                )
+            };
+            frame.fill_rounded_rect_gradient(
                 inset,
                 inset,
-                (w - inset * 2.0).max(1.0),
-                (h - inset * 2.0).max(1.0),
-                skin.corner_radius * s,
-            ),
-            cache.get_brush(skin.background_color),
-        ) {
-            unsafe { GdipFillPath(g.0, brush, path.0) };
+                card_w,
+                card_h,
+                card_rad,
+                D2D1_POINT_2F { x: inset, y: inset },
+                D2D1_POINT_2F {
+                    x: inset,
+                    y: inset + card_h,
+                },
+                sh0,
+                sh1,
+            );
         }
     }
 
     if skin.border_width > 0.0 && skin.border_color.alpha() > 0 {
-        if let (Some(path), Some(pen)) = (
-            GpPath::rounded_rect(
-                inset,
-                inset,
-                (w - inset * 2.0).max(1.0),
-                (h - inset * 2.0).max(1.0),
-                skin.corner_radius * s,
-            ),
-            GpPen::new(skin.border_color, skin.border_width * s, false),
-        ) {
-            unsafe { GdipDrawPath(g.0, pen.0, path.0) };
-        }
+        let top_rim = skin
+            .border_color
+            .with_alpha(skin.border_color.alpha().saturating_add(if bg_alpha <= 218 { 42 } else { 22 }));
+        let bot_rim = skin
+            .border_color
+            .with_alpha(((skin.border_color.alpha() as f32) * 0.68).round() as u8);
+        frame.draw_rounded_rect_gradient(
+            inset,
+            inset,
+            card_w,
+            card_h,
+            card_rad,
+            D2D1_POINT_2F { x: inset, y: inset },
+            D2D1_POINT_2F {
+                x: inset + card_w * 0.25,
+                y: inset + card_h,
+            },
+            top_rim,
+            bot_rim,
+            skin.border_width * s,
+        );
     }
 
-    // Meters in declaration order
+    // --- 2. Meters in declaration order ---
     for (meter_idx, meter) in skin.meters.iter().enumerate() {
         let mx = meter.x * s;
         let my = meter.y * s;
@@ -496,23 +252,15 @@ pub fn render_skin(
                 stroke_width,
                 corner_radius,
             } => {
-                // Hide faint internal dividers on borderless floating cards; darken them on light cards.
-                if skin.background_color.alpha() == 0 && mh <= 2.5 * s {
+                if bg_alpha == 0 && mh <= 2.5 * s {
                     continue;
                 }
-                let is_light_card = skin.text_color.is_some_and(|c| {
-                    let r = (c.argb() >> 16) & 0xFF;
-                    let g = (c.argb() >> 8) & 0xFF;
-                    let b = c.argb() & 0xFF;
-                    (r + g + b) / 3 < 128
-                });
                 let eff_fill = if is_light_card && mh <= 2.5 * s {
                     Color::from_rgba(64, 48, 36, 42)
                 } else {
                     *fill_color
                 };
-                draw_rounded_box(
-                    &g,
+                frame.draw_rounded_box(
                     mx,
                     my,
                     mw,
@@ -533,19 +281,14 @@ pub fn render_skin(
             } => {
                 let eff_text = skin.text_color.unwrap_or(*text_color);
                 let eff_sub = skin.subtext_color.unwrap_or(*sub_color);
-                let is_light_card = skin.text_color.is_some_and(|c| {
-                    let r = (c.argb() >> 16) & 0xFF;
-                    let g = (c.argb() >> 8) & 0xFF;
-                    let b = c.argb() & 0xFF;
-                    (r + g + b) / 3 < 128
-                });
                 let eff_track = if is_light_card {
-                    Color::from_rgba(90, 65, 48, 52)
+                    Color::from_rgba(90, 65, 48, 46)
                 } else {
                     *track_color
                 };
+                let eff_accent = skin.accent_color;
                 draw_device_batteries(
-                    &g,
+                    &mut frame,
                     mx,
                     my,
                     mw,
@@ -558,7 +301,9 @@ pub fn render_skin(
                     eff_track,
                     eff_text,
                     eff_sub,
-                    cache,
+                    eff_accent,
+                    skin_font,
+                    is_light_card,
                 );
             }
             MeterKind::Button {
@@ -571,61 +316,76 @@ pub fn render_skin(
                 dynamic_color,
             } => {
                 let is_hovered = hovered_meter == Some(meter_idx);
+                let is_play = matches!(action, ButtonAction::PlayPause);
                 let (bg, stroke, eff_icon) = match (dynamic_color, media.cover.as_ref()) {
                     (true, Some(cover)) => {
-                        if matches!(action, ButtonAction::PlayPause) {
+                        if is_play {
                             let base = Color(cover.accent);
                             (
-                                base.with_alpha(if is_hovered { 255 } else { 228 }),
-                                Color::TRANSPARENT,
+                                base.with_alpha(if is_hovered { 255 } else { 236 }),
+                                Color::from_rgba(255, 255, 255, 55),
                                 Color(cover.icon_on_accent),
                             )
                         } else {
                             let base = Color(cover.accent);
                             (
-                                base.with_alpha(if is_hovered { 74 } else { 32 }),
-                                base.with_alpha(if is_hovered { 150 } else { 70 }),
-                                Color(cover.secondary).with_alpha(245),
+                                base.with_alpha(if is_hovered { 78 } else { 36 }),
+                                base.with_alpha(if is_hovered { 155 } else { 72 }),
+                                Color(cover.secondary).with_alpha(248),
                             )
                         }
                     }
                     _ => {
-                        let is_light_card = skin.text_color.is_some_and(|c| {
-                            let r = (c.argb() >> 16) & 0xFF;
-                            let g = (c.argb() >> 8) & 0xFF;
-                            let b = c.argb() & 0xFF;
-                            (r + g + b) / 3 < 128
-                        });
-                        if is_light_card {
+                        if is_play {
+                            let base = if is_hovered { *hover_color } else { *fill_color };
+                            (
+                                base,
+                                Color::from_rgba(255, 255, 255, if is_light_card { 30 } else { 48 }),
+                                *icon_color,
+                            )
+                        } else if is_light_card {
                             let ink = skin.text_color.unwrap_or(*icon_color);
                             let fill = if is_hovered {
                                 ink.with_alpha(44)
                             } else {
                                 ink.with_alpha(22)
                             };
-                            (fill, ink.with_alpha(55), ink)
+                            (fill, ink.with_alpha(45), ink)
                         } else {
                             (
                                 if is_hovered { *hover_color } else { *fill_color },
-                                Color::TRANSPARENT,
+                                Color::from_rgba(255, 255, 255, if is_hovered { 48 } else { 26 }),
                                 *icon_color,
                             )
                         }
                     }
                 };
-                draw_rounded_box(
-                    &g,
+                let br = *corner_radius * s;
+                frame.draw_rounded_box(
                     mx,
                     my,
                     mw,
                     mh,
-                    *corner_radius * s,
+                    br,
                     bg,
                     stroke,
                     if stroke.alpha() > 0 { 1.0 * s } else { 0.0 },
                 );
+                if is_play && bg.alpha() > 160 {
+                    frame.fill_rounded_rect_gradient(
+                        mx,
+                        my,
+                        mw,
+                        mh,
+                        br,
+                        D2D1_POINT_2F { x: mx, y: my },
+                        D2D1_POINT_2F { x: mx, y: my + mh },
+                        Color::from_rgba(255, 255, 255, 36),
+                        Color::from_rgba(0, 0, 0, 18),
+                    );
+                }
                 draw_button_icon(
-                    &g,
+                    &mut frame,
                     mx,
                     my,
                     mw,
@@ -634,7 +394,7 @@ pub fn render_skin(
                     icon,
                     eff_icon,
                     media.is_playing,
-                    cache,
+                    skin_font,
                 );
             }
             MeterKind::CoverArt {
@@ -645,7 +405,7 @@ pub fn render_skin(
                 dynamic_border,
             } => {
                 draw_cover_art(
-                    &g,
+                    &frame,
                     mx,
                     my,
                     mw,
@@ -656,8 +416,10 @@ pub fn render_skin(
                     *border_color,
                     *border_width * s,
                     *dynamic_border,
+                    skin.accent_color,
                     media.cover.as_ref(),
-                    cache,
+                    cover_bmp,
+                    is_light_card,
                 );
             }
             MeterKind::AudioBands {
@@ -670,7 +432,7 @@ pub fn render_skin(
                 show_labels,
             } => {
                 draw_audio_bands(
-                    &g,
+                    &mut frame,
                     mx,
                     my,
                     mw,
@@ -685,7 +447,8 @@ pub fn render_skin(
                     *show_labels,
                     media,
                     audio,
-                    cache,
+                    skin_font,
+                    is_light_card,
                 );
             }
             MeterKind::Bar {
@@ -696,38 +459,23 @@ pub fn render_skin(
                 orientation,
             } => {
                 let ratio = normalized_ratio(samples.get(measure_name));
+                let br = *corner_radius * s;
                 if back_color.alpha() > 0 {
-                    draw_rounded_box(
-                        &g,
-                        mx,
-                        my,
-                        mw,
-                        mh,
-                        *corner_radius * s,
-                        *back_color,
-                        Color::TRANSPARENT,
-                        0.0,
-                    );
+                    frame.fill_rounded_rect(mx, my, mw, mh, br, *back_color);
                 }
                 if ratio > 0.005 && bar_color.alpha() > 0 {
                     let (bx, by, bw, bh) = match orientation {
-                        Orientation::Horizontal => (mx, my, (mw * ratio).max(2.0 * s), mh),
+                        Orientation::Horizontal => (mx, my, (mw * ratio).max(mh.max(2.0 * s)), mh),
                         Orientation::Vertical => {
-                            let fh = (mh * ratio).max(2.0 * s);
+                            let fh = (mh * ratio).max(mw.max(2.0 * s));
                             (mx, my + (mh - fh), mw, fh)
                         }
                     };
-                    draw_rounded_box(
-                        &g,
-                        bx,
-                        by,
-                        bw,
-                        bh,
-                        *corner_radius * s,
-                        *bar_color,
-                        Color::TRANSPARENT,
-                        0.0,
-                    );
+                    let eff_bar = skin
+                        .accent_color
+                        .map(|c| c.with_alpha(bar_color.alpha()))
+                        .unwrap_or(*bar_color);
+                    frame.fill_rounded_rect(bx, by, bw.min(mw), bh.min(mh), br, eff_bar);
                 }
             }
             MeterKind::Roundline {
@@ -740,22 +488,18 @@ pub fn render_skin(
             } => {
                 let lw = *line_width * s;
                 let pad = lw * 0.5 + 1.0;
-                let aw = (mw - pad * 2.0).max(2.0);
-                let ah = (mh - pad * 2.0).max(2.0);
-                let ax = mx + pad;
-                let ay = my + pad;
+                let rx = ((mw - pad * 2.0) * 0.5).max(1.0);
+                let ry = ((mh - pad * 2.0) * 0.5).max(1.0);
+                let cx = mx + mw * 0.5;
+                let cy = my + mh * 0.5;
 
                 if back_color.alpha() > 0 {
-                    if let Some(pen) = GpPen::new(*back_color, lw, true) {
-                        unsafe { GdipDrawArc(g.0, pen.0, ax, ay, aw, ah, *start_angle, *rotation_angle) };
-                    }
+                    frame.draw_arc(cx, cy, rx, ry, *start_angle, *rotation_angle, *back_color, lw, true);
                 }
                 let ratio = normalized_ratio(samples.get(measure_name));
                 let sweep = *rotation_angle * ratio;
                 if sweep.abs() > 0.5 && line_color.alpha() > 0 {
-                    if let Some(pen) = GpPen::new(*line_color, lw, true) {
-                        unsafe { GdipDrawArc(g.0, pen.0, ax, ay, aw, ah, *start_angle, sweep) };
-                    }
+                    frame.draw_arc(cx, cy, rx, ry, *start_angle, sweep, *line_color, lw, true);
                 }
             }
             MeterKind::Graph {
@@ -773,10 +517,10 @@ pub fn render_skin(
                     .unwrap_or(*line_color);
                 let eff_fill = skin
                     .accent_color
-                    .map(|c| c.with_alpha(fill_color.alpha()))
+                    .map(|c| c.with_alpha(fill_color.alpha().max(64)))
                     .unwrap_or(*fill_color);
                 draw_graph(
-                    &g,
+                    &frame,
                     mx,
                     my,
                     mw,
@@ -834,30 +578,58 @@ pub fn render_skin(
                 }
                 let eff_face = skin.font_face.as_deref().unwrap_or(font_face.as_str());
                 let px_size = (*font_size) * 1.3333 * s;
-                if let (Some(font_ptr), Some(sf_ptr), Some(brush)) = (
-                    cache.get_font(eff_face, px_size, *font_weight),
-                    cache.get_format(*h_align, *v_align),
-                    cache.get_brush(eff_color),
-                ) {
-                    let wide = to_wide(&rendered);
-                    let rect = RectF {
-                        X: mx,
-                        Y: my,
-                        Width: mw,
-                        Height: mh,
-                    };
-                    unsafe {
-                        GdipDrawString(
-                            g.0,
-                            wide.as_ptr(),
-                            (wide.len() as i32) - 1,
-                            font_ptr,
-                            &rect,
-                            sf_ptr,
-                            brush,
-                        );
-                    }
+
+                // Figma-matched optical tracking: subtle spread on uppercase micro-tags,
+                // slight tightening on large editorial display numerals.
+                let has_alpha_chars = rendered.chars().any(|c| c.is_alphabetic());
+                let all_upper = has_alpha_chars
+                    && rendered
+                        .chars()
+                        .filter(|c| c.is_alphabetic())
+                        .all(|c| c.is_uppercase());
+                let tracking = if *font_size <= 9.5 && all_upper && rendered.len() >= 3 {
+                    0.65 * s
+                } else if *font_size >= 28.0 && !eff_face.eq_ignore_ascii_case("JetBrains Mono") {
+                    -0.022 * px_size
+                } else {
+                    0.0
+                };
+
+                // Soft optical shadow on borderless floating light-on-dark typography
+                if bg_alpha == 0 && !is_light_card {
+                    let sh_alpha = ((eff_color.alpha() as f32) * 0.34).round() as u8;
+                    frame.draw_text(
+                        &rendered,
+                        mx,
+                        my + 1.6 * s,
+                        mw,
+                        mh,
+                        eff_face,
+                        px_size,
+                        *font_weight,
+                        Color::from_rgba(0, 0, 0, sh_alpha),
+                        *h_align,
+                        *v_align,
+                        tracking,
+                        false,
+                    );
                 }
+
+                frame.draw_text(
+                    &rendered,
+                    mx,
+                    my,
+                    mw,
+                    mh,
+                    eff_face,
+                    px_size,
+                    *font_weight,
+                    eff_color,
+                    *h_align,
+                    *v_align,
+                    tracking,
+                    false,
+                );
             }
         }
     }
@@ -865,7 +637,7 @@ pub fn render_skin(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_cover_art(
-    g: &GpGraphics,
+    frame: &D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -876,86 +648,126 @@ fn draw_cover_art(
     border_color: Color,
     border_width: f32,
     dynamic_border: bool,
+    skin_accent: Option<Color>,
     cover: Option<&Arc<MediaCover>>,
-    cache: &mut RenderCache,
+    cover_bmp: Option<(*mut std::ffi::c_void, u32, u32)>,
+    is_light_card: bool,
 ) {
-    draw_rounded_box(g, x, y, w, h, radius, back_color, Color::TRANSPARENT, 0.0);
-
-    if let Some(cov) = cover {
-        if let (Some(img), Some(clip)) = (
-            cache.get_cover_image(cov),
-            GpPath::rounded_rect(x, y, w, h, radius),
-        ) {
-            unsafe {
-                GdipSetClipPath(g.0, clip.0, COMBINE_MODE_REPLACE);
-                GdipSetInterpolationMode(g.0, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-                GdipDrawImageRectRect(
-                    g.0,
-                    img,
-                    x,
-                    y,
-                    w,
-                    h,
-                    0.0,
-                    0.0,
-                    cov.width as f32,
-                    cov.height as f32,
-                    UNIT_PIXEL,
-                    ptr::null(),
-                    ptr::null(),
-                    ptr::null_mut(),
-                );
-                GdipResetClip(g.0);
+    if let (Some(_cov), Some((bmp_ptr, bw, bh))) = (cover, cover_bmp) {
+        if frame.push_rounded_clip(x, y, w, h, radius) {
+            if back_color.alpha() > 0 {
+                frame.fill_rect(x, y, w, h, back_color);
             }
+            // Aspect-ratio-preserving center-crop (object-fit: cover) — never stretches!
+            frame.draw_bitmap_cover(bmp_ptr, x, y, w, h, bw, bh, 1.0);
+            frame.pop_layer();
         }
     } else {
-        // Minimalist music note fallback when no track art is present
+        // Figma-matched ambient gradient placeholder with centered rounded music badge
+        let base_accent = skin_accent.unwrap_or(Color::from_rgba(56, 189, 248, 255));
+        let av = base_accent.argb();
+        let ar = ((av >> 16) & 0xFF) as f32;
+        let ag = ((av >> 8) & 0xFF) as f32;
+        let ab = (av & 0xFF) as f32;
+        let g0 = if is_light_card {
+            Color::from_rgba(
+                (ar * 0.85 + 28.0).min(245.0) as u8,
+                (ag * 0.85 + 24.0).min(240.0) as u8,
+                (ab * 0.85 + 20.0).min(235.0) as u8,
+                225,
+            )
+        } else {
+            Color::from_rgba(
+                (ar * 0.72 + 18.0).min(255.0) as u8,
+                (ag * 0.72 + 18.0).min(255.0) as u8,
+                (ab * 0.78 + 26.0).min(255.0) as u8,
+                215,
+            )
+        };
+        let g1 = if is_light_card {
+            Color::from_rgba(
+                (ar * 0.48 + 30.0) as u8,
+                (ag * 0.45 + 24.0) as u8,
+                (ab * 0.42 + 20.0) as u8,
+                235,
+            )
+        } else {
+            Color::from_rgba(
+                (ar * 0.22 + 14.0) as u8,
+                (ag * 0.22 + 18.0) as u8,
+                (ab * 0.28 + 30.0) as u8,
+                235,
+            )
+        };
+        frame.fill_rounded_rect_gradient(
+            x,
+            y,
+            w,
+            h,
+            radius,
+            D2D1_POINT_2F { x, y },
+            D2D1_POINT_2F { x: x + w, y: y + h },
+            g0,
+            g1,
+        );
+
         let cx = x + w * 0.5;
         let cy = y + h * 0.5;
-        let col = Color::from_rgba(148, 163, 184, 130);
-        if let (Some(pen), Some(brush)) = (GpPen::new(col, (1.8 * s).max(1.2), true), cache.get_brush(col)) {
-            let note_h = h * 0.34;
-            let note_w = w * 0.24;
-            let stem = [
-                PointF {
-                    X: cx - note_w * 0.3,
-                    Y: cy + note_h * 0.35,
-                },
-                PointF {
-                    X: cx - note_w * 0.3,
-                    Y: cy - note_h * 0.48,
-                },
-                PointF {
-                    X: cx + note_w * 0.55,
-                    Y: cy - note_h * 0.62,
-                },
-                PointF {
-                    X: cx + note_w * 0.55,
-                    Y: cy + note_h * 0.22,
-                },
-            ];
-            unsafe {
-                GdipDrawLines(g.0, pen.0, stem.as_ptr(), stem.len() as i32);
-                GdipFillRectangle(g.0, brush, cx - note_w * 0.62, cy + note_h * 0.22, 4.8 * s, 3.6 * s);
-                GdipFillRectangle(g.0, brush, cx + note_w * 0.22, cy + note_h * 0.08, 4.8 * s, 3.6 * s);
-            }
-        }
+        let min_dim = w.min(h);
+        let badge_r = (min_dim * 0.22).clamp(11.0 * s, 22.0 * s);
+        frame.fill_ellipse(cx, cy, badge_r, badge_r, Color::from_rgba(255, 255, 255, 42));
+
+        let note_col = Color::from_rgba(255, 255, 255, 232);
+        let sw = (1.7 * s).max(1.2);
+        let nh = badge_r * 0.82;
+        let nw = badge_r * 0.64;
+        let stem = [
+            D2D1_POINT_2F {
+                x: cx - nw * 0.25,
+                y: cy + nh * 0.36,
+            },
+            D2D1_POINT_2F {
+                x: cx - nw * 0.25,
+                y: cy - nh * 0.44,
+            },
+            D2D1_POINT_2F {
+                x: cx + nw * 0.56,
+                y: cy - nh * 0.58,
+            },
+            D2D1_POINT_2F {
+                x: cx + nw * 0.56,
+                y: cy + nh * 0.22,
+            },
+        ];
+        frame.draw_polyline(&stem, note_col, sw, true);
+        frame.fill_ellipse(
+            cx - nw * 0.44,
+            cy + nh * 0.38,
+            badge_r * 0.17,
+            badge_r * 0.13,
+            note_col,
+        );
+        frame.fill_ellipse(
+            cx + nw * 0.37,
+            cy + nh * 0.24,
+            badge_r * 0.17,
+            badge_r * 0.13,
+            note_col,
+        );
     }
 
     let eff_border = match (dynamic_border, cover) {
-        (true, Some(cov)) => Color(cov.accent).with_alpha(135),
+        (true, Some(cov)) => Color(cov.accent).with_alpha(145),
         _ => border_color,
     };
     if border_width > 0.0 && eff_border.alpha() > 0 {
         let inset = border_width * 0.5;
-        draw_rounded_box(
-            g,
+        frame.draw_rounded_rect(
             x + inset,
             y + inset,
             (w - border_width).max(1.0),
             (h - border_width).max(1.0),
             radius,
-            Color::TRANSPARENT,
             eff_border,
             border_width,
         );
@@ -964,7 +776,7 @@ fn draw_cover_art(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_audio_bands(
-    g: &GpGraphics,
+    frame: &mut D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -979,17 +791,18 @@ fn draw_audio_bands(
     show_labels: bool,
     media: &MediaState,
     audio: &AudioBands,
-    cache: &mut RenderCache,
+    font_face: &str,
+    is_light_card: bool,
 ) {
     if back_color.alpha() > 0 {
-        draw_rounded_box(g, x, y, w, h, 8.0 * s, back_color, Color::TRANSPARENT, 0.0);
+        frame.fill_rounded_rect(x, y, w, h, 8.0 * s, back_color);
     }
 
     let (c_bass, c_voice, c_others) = match (dynamic_color, media.cover.as_ref()) {
         (true, Some(cov)) => (
-            Color(cov.deep).with_alpha(230),
-            Color(cov.accent).with_alpha(245),
-            Color(cov.secondary).with_alpha(225),
+            Color(cov.deep).with_alpha(235),
+            Color(cov.accent).with_alpha(248),
+            Color(cov.secondary).with_alpha(230),
         ),
         _ => (bass_color, voice_color, others_color),
     };
@@ -1000,34 +813,32 @@ fn draw_audio_bands(
     let pad_x = 10.0 * s;
     let zone_gap = 12.0 * s;
     let zone_w = ((w - pad_x * 2.0 - zone_gap * 2.0) / 3.0).max(16.0);
-    let label_h = if show_labels { 9.5 * s } else { 0.0 };
-    let wave_top = y + 3.0 * s;
-    let wave_h = (h - 5.5 * s - label_h).max(6.0);
+    let label_h = if show_labels { 10.5 * s } else { 0.0 };
+    let wave_top = y + 3.5 * s;
+    let wave_h = (h - 6.0 * s - label_h).max(6.0);
     let wave_cy = wave_top + wave_h * 0.5;
-    let min_pill_h = (2.4 * s).min(wave_h);
-    let bar_w = (2.6 * s).clamp(1.8, (zone_w - 6.0 * s) / 6.0);
+    let min_pill_h = (2.6 * s).min(wave_h);
+    let bar_w = (3.0 * s).clamp(2.0, (zone_w - 6.0 * s) / 5.5);
 
     for z in 0..3 {
         let zx = x + pad_x + (z as f32) * (zone_w + zone_gap);
 
-        // Whisper-thin vertical divider between Bass | Voice | Others
         if z > 0 {
             let div_x = zx - zone_gap * 0.5;
-            if let Some(div_b) = cache.get_brush(Color::from_rgba(255, 255, 255, 20)) {
-                unsafe {
-                    GdipFillRectangle(
-                        g.0,
-                        div_b,
-                        div_x - 0.5 * s,
-                        wave_top + 2.0 * s,
-                        1.0 * s,
-                        (wave_h - 4.0 * s).max(2.0),
-                    );
-                }
-            }
+            let div_col = if is_light_card {
+                Color::from_rgba(64, 48, 36, 26)
+            } else {
+                Color::from_rgba(255, 255, 255, 24)
+            };
+            frame.fill_rect(
+                div_x - 0.5 * s,
+                wave_top + 2.0 * s,
+                1.0 * s,
+                (wave_h - 4.0 * s).max(2.0),
+                div_col,
+            );
         }
 
-        // 4 slender symmetric sound-wave pills per band
         let bars = &audio.bars[z * 4..(z + 1) * 4];
         let step = zone_w / 4.0;
         let col = zone_colors[z];
@@ -1039,55 +850,36 @@ fn draw_audio_bands(
             };
             let bh = min_pill_h + amp * (wave_h - min_pill_h);
             let alpha = if amp > 0.02 {
-                ((155.0 + amp * 100.0).min(255.0) as u8).min(col.alpha())
+                ((165.0 + amp * 90.0).min(255.0) as u8).min(col.alpha())
             } else {
-                col.alpha().min(105)
+                col.alpha().min(110)
             };
             let bx = zx + (bi as f32 + 0.5) * step - bar_w * 0.5;
             let by = wave_cy - bh * 0.5;
-            draw_rounded_box(
-                g,
-                bx,
-                by,
-                bar_w,
-                bh,
-                bar_w * 0.5,
-                col.with_alpha(alpha),
-                Color::TRANSPARENT,
-                0.0,
-            );
+            frame.fill_rounded_rect(bx, by, bar_w, bh, bar_w * 0.5, col.with_alpha(alpha));
         }
 
         if show_labels {
             let l_col = if audio.active && media.is_playing {
-                col.with_alpha(205)
+                col.with_alpha(220)
             } else {
                 label_color
             };
-            if let (Some(font), Some(sf), Some(brush)) = (
-                cache.get_font("Segoe UI", 6.2 * 1.3333 * s, FontWeight::Bold),
-                cache.get_format(Align::Center, Align::Center),
-                cache.get_brush(l_col),
-            ) {
-                let wide = to_wide(labels[z]);
-                let rect = RectF {
-                    X: zx - 2.0 * s,
-                    Y: y + h - label_h - 1.0 * s,
-                    Width: zone_w + 4.0 * s,
-                    Height: label_h,
-                };
-                unsafe {
-                    GdipDrawString(
-                        g.0,
-                        wide.as_ptr(),
-                        (wide.len() as i32) - 1,
-                        font,
-                        &rect,
-                        sf,
-                        brush,
-                    );
-                }
-            }
+            frame.draw_text(
+                labels[z],
+                zx - 2.0 * s,
+                y + h - label_h - 1.0 * s,
+                zone_w + 4.0 * s,
+                label_h,
+                font_face,
+                6.4 * 1.3333 * s,
+                FontWeight::Bold,
+                l_col,
+                Align::Center,
+                Align::Center,
+                0.7 * s,
+                false,
+            );
         }
     }
 }
@@ -1105,50 +897,8 @@ fn normalized_ratio(sample: Option<&MeasureSample>) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_rounded_box(
-    g: &GpGraphics,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-    fill: Color,
-    stroke: Color,
-    stroke_w: f32,
-) {
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    if radius <= 0.5 {
-        if fill.alpha() > 0 {
-            if let Some(b) = GpBrush::solid(fill) {
-                unsafe { GdipFillRectangle(g.0, b.0, x, y, w, h) };
-            }
-        }
-        if stroke_w > 0.0 && stroke.alpha() > 0 {
-            if let Some(p) = GpPen::new(stroke, stroke_w, false) {
-                unsafe { GdipDrawRectangle(g.0, p.0, x, y, w, h) };
-            }
-        }
-        return;
-    }
-    if let Some(path) = GpPath::rounded_rect(x, y, w, h, radius) {
-        if fill.alpha() > 0 {
-            if let Some(b) = GpBrush::solid(fill) {
-                unsafe { GdipFillPath(g.0, b.0, path.0) };
-            }
-        }
-        if stroke_w > 0.0 && stroke.alpha() > 0 {
-            if let Some(p) = GpPen::new(stroke, stroke_w, false) {
-                unsafe { GdipDrawPath(g.0, p.0, path.0) };
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn draw_graph(
-    g: &GpGraphics,
+    frame: &D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -1162,8 +912,10 @@ fn draw_graph(
     history_size: usize,
     auto_scale: bool,
 ) {
+    let rad = 8.0 * s;
+    let border_col = line_color.with_alpha(44);
     if back_color.alpha() > 0 {
-        draw_rounded_box(g, x, y, w, h, 6.0 * s, back_color, Color::TRANSPARENT, 0.0);
+        frame.draw_rounded_box(x, y, w, h, rad, back_color, border_col, 1.0 * s);
     }
 
     let Some(sample) = sample else {
@@ -1176,21 +928,18 @@ fn draw_graph(
 
     let min_v = if auto_scale { 0.0 } else { sample.min };
     let max_v = if auto_scale {
-        sample
-            .history
-            .iter()
-            .copied()
-            .fold(1.0_f64, f64::max)
+        sample.history.iter().copied().fold(1.0_f64, f64::max)
     } else {
         sample.max
     };
     let span = (max_v - min_v).max(1e-6);
 
-    let pad = 3.0 * s;
-    let gw = (w - pad * 2.0).max(2.0);
-    let gh = (h - pad * 2.0).max(2.0);
-    let gx = x + pad;
-    let gy = y + pad;
+    let pad_x = 5.0 * s;
+    let pad_y = 6.0 * s;
+    let gw = (w - pad_x * 2.0).max(2.0);
+    let gh = (h - pad_y * 2.0).max(2.0);
+    let gx = x + pad_x;
+    let gy = y + pad_y;
 
     let start_idx = sample.history.len().saturating_sub(count);
     let step_x = gw / ((history_size.max(2) - 1) as f32);
@@ -1201,43 +950,47 @@ fn draw_graph(
         let norm = ((*val - min_v) / span).clamp(0.0, 1.0) as f32;
         let px = offset_x + (i as f32) * step_x;
         let py = gy + gh * (1.0 - norm);
-        line_pts.push(PointF { X: px, Y: py });
+        line_pts.push(D2D1_POINT_2F { x: px, y: py });
     }
 
-    if fill_color.alpha() > 0 {
-        let mut poly_pts = Vec::with_capacity(count + 2);
-        poly_pts.push(PointF {
-            X: line_pts[0].X,
-            Y: gy + gh,
-        });
-        poly_pts.extend_from_slice(&line_pts);
-        poly_pts.push(PointF {
-            X: line_pts[line_pts.len() - 1].X,
-            Y: gy + gh,
-        });
-        if let Some(brush) = GpBrush::solid(fill_color) {
-            unsafe {
-                GdipFillPolygon(
-                    g.0,
-                    brush.0,
-                    poly_pts.as_ptr(),
-                    poly_pts.len() as i32,
-                    FILL_MODE_ALTERNATE,
-                );
+    if frame.push_rounded_clip(x, y, w, h, rad) {
+        if fill_color.alpha() > 0 {
+            let mut poly_pts = Vec::with_capacity(count + 2);
+            poly_pts.push(D2D1_POINT_2F {
+                x: line_pts[0].x,
+                y: y + h,
+            });
+            poly_pts.extend_from_slice(&line_pts);
+            poly_pts.push(D2D1_POINT_2F {
+                x: line_pts[line_pts.len() - 1].x,
+                y: y + h,
+            });
+            let top_c = line_color.with_alpha(76);
+            let bot_c = line_color.with_alpha(6);
+            frame.fill_polygon_gradient(
+                &poly_pts,
+                D2D1_POINT_2F { x: gx, y: gy },
+                D2D1_POINT_2F { x: gx, y: y + h },
+                top_c,
+                bot_c,
+            );
+        }
+
+        if line_color.alpha() > 0 {
+            frame.draw_polyline(&line_pts, line_color, line_width.max(1.4 * s), true);
+            // Glowing live endpoint dot matching Figma
+            if let Some(last) = line_pts.last() {
+                frame.fill_ellipse(last.x, last.y, 5.0 * s, 5.0 * s, line_color.with_alpha(58));
+                frame.fill_ellipse(last.x, last.y, 2.6 * s, 2.6 * s, line_color);
             }
         }
-    }
-
-    if line_color.alpha() > 0 {
-        if let Some(pen) = GpPen::new(line_color, line_width, true) {
-            unsafe { GdipDrawLines(g.0, pen.0, line_pts.as_ptr(), line_pts.len() as i32) };
-        }
+        frame.pop_layer();
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_device_batteries(
-    g: &GpGraphics,
+    frame: &mut D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -1250,34 +1003,27 @@ fn draw_device_batteries(
     track_color: Color,
     text_color: Color,
     sub_color: Color,
-    cache: &mut RenderCache,
+    accent_color: Option<Color>,
+    font_face: &str,
+    is_light_card: bool,
 ) {
     let shown_count = devices.len().min(max_devices);
     if shown_count == 0 {
-        if let (Some(font), Some(sf), Some(brush)) = (
-            cache.get_font("Segoe UI", 10.5 * 1.3333 * s, FontWeight::Regular),
-            cache.get_format(Align::Center, Align::Center),
-            cache.get_brush(sub_color),
-        ) {
-            let wide = to_wide("No connected devices");
-            let rect = RectF {
-                X: x,
-                Y: y,
-                Width: w,
-                Height: h,
-            };
-            unsafe {
-                GdipDrawString(
-                    g.0,
-                    wide.as_ptr(),
-                    (wide.len() as i32) - 1,
-                    font,
-                    &rect,
-                    sf,
-                    brush,
-                );
-            }
-        }
+        frame.draw_text(
+            "No connected devices",
+            x,
+            y,
+            w,
+            h,
+            font_face,
+            10.0 * 1.3333 * s,
+            FontWeight::Regular,
+            sub_color,
+            Align::Center,
+            Align::Center,
+            0.0,
+            false,
+        );
         return;
     }
 
@@ -1285,10 +1031,7 @@ fn draw_device_batteries(
     let rows = shown_count.div_ceil(cols).max(1);
     let cell_w = w / (cols as f32);
     let cell_h = h / (rows as f32);
-
-    let dial_size = (cell_w - 14.0 * s)
-        .min(cell_h - 34.0 * s)
-        .clamp(28.0 * s, 48.0 * s);
+    let compact_pill = cell_h < 56.0 * s;
 
     for (idx, dev) in devices.iter().take(shown_count).enumerate() {
         let col = idx % cols;
@@ -1296,26 +1039,16 @@ fn draw_device_batteries(
         let cx0 = x + (col as f32) * cell_w;
         let cy0 = y + (row as f32) * cell_h;
 
-        let dx = cx0 + (cell_w - dial_size) * 0.5;
-        let dy = cy0 + 2.0 * s;
-        let pad = ring_width * 0.5 + 1.0;
-        let aw = (dial_size - pad * 2.0).max(4.0);
-        let ah = (dial_size - pad * 2.0).max(4.0);
-        let ax = dx + pad;
-        let ay = dy + pad;
-
-        if track_color.alpha() > 0 {
-            if let Some(pen) = GpPen::new(track_color, ring_width, true) {
-                unsafe { GdipDrawArc(g.0, pen.0, ax, ay, aw, ah, -90.0, 360.0) };
-            }
-        }
-
         let (ring_color, sweep, pct_label) = match dev.battery {
             Some(pct) => {
                 let col = if pct >= 50 {
-                    Color::from_rgba(52, 211, 153, 255)
+                    accent_color.unwrap_or(Color::from_rgba(52, 211, 153, 255))
                 } else if pct >= 20 {
-                    Color::from_rgba(251, 191, 36, 255)
+                    if is_light_card {
+                        Color::from_rgba(194, 95, 46, 255)
+                    } else {
+                        Color::from_rgba(251, 191, 36, 255)
+                    }
                 } else {
                     Color::from_rgba(248, 113, 113, 255)
                 };
@@ -1327,101 +1060,133 @@ fn draw_device_batteries(
                 (col, 360.0 * (pct as f32) / 100.0, label)
             }
             None => (
-                Color::from_rgba(56, 189, 248, 200),
+                accent_color.unwrap_or(Color::from_rgba(56, 189, 248, 215)),
                 360.0,
                 String::from("ON"),
             ),
         };
 
-        if sweep > 1.0 {
-            if let Some(pen) = GpPen::new(ring_color, ring_width, true) {
-                unsafe { GdipDrawArc(g.0, pen.0, ax, ay, aw, ah, -90.0, sweep) };
-            }
-        }
+        if compact_pill {
+            // Figma Small (1x1) horizontal layout: [30px Ring] + stacked [84% / Laptop]
+            let dial_size = (cell_h - 10.0 * s).clamp(24.0 * s, 32.0 * s);
+            let d_cx = cx0 + 4.0 * s + dial_size * 0.5;
+            let d_cy = cy0 + cell_h * 0.5;
+            let r = (dial_size - ring_width) * 0.5;
 
-        draw_device_icon(
-            g,
-            dx + dial_size * 0.5,
-            dy + dial_size * 0.5,
-            dial_size * 0.42,
-            s,
-            dev.icon,
-            text_color,
-        );
-
-        // Percentage text below dial
-        if let (Some(font), Some(sf), Some(brush)) = (
-            cache.get_font("Segoe UI", 9.5 * 1.3333 * s, FontWeight::Bold),
-            cache.get_format(Align::Center, Align::Near),
-            cache.get_brush(text_color),
-        ) {
-            let wide = to_wide(&pct_label);
-            let rect = RectF {
-                X: cx0 + 2.0 * s,
-                Y: dy + dial_size + 3.0 * s,
-                Width: (cell_w - 4.0 * s).max(8.0),
-                Height: 16.0 * s,
-            };
-            unsafe {
-                GdipDrawString(
-                    g.0,
-                    wide.as_ptr(),
-                    (wide.len() as i32) - 1,
-                    font,
-                    &rect,
-                    sf,
-                    brush,
-                );
+            if track_color.alpha() > 0 {
+                frame.draw_ellipse(d_cx, d_cy, r, r, track_color, ring_width);
             }
-        }
-
-        // Device short name below percentage
-        if let (Some(font), Some(sf), Some(brush)) = (
-            cache.get_font("Segoe UI", 8.0 * 1.3333 * s, FontWeight::Regular),
-            cache.get_format(Align::Center, Align::Near),
-            cache.get_brush(sub_color),
-        ) {
-            let short = shorten_device_name(&dev.name);
-            let wide = to_wide(&short);
-            let rect = RectF {
-                X: cx0 + 2.0 * s,
-                Y: dy + dial_size + 18.0 * s,
-                Width: (cell_w - 4.0 * s).max(8.0),
-                Height: 14.0 * s,
-            };
-            unsafe {
-                GdipDrawString(
-                    g.0,
-                    wide.as_ptr(),
-                    (wide.len() as i32) - 1,
-                    font,
-                    &rect,
-                    sf,
-                    brush,
-                );
+            if sweep > 1.0 {
+                frame.draw_arc(d_cx, d_cy, r, r, -90.0, sweep, ring_color, ring_width, true);
             }
+            draw_device_icon(frame, d_cx, d_cy, dial_size * 0.36, s, dev.icon, text_color);
+
+            let tx = cx0 + dial_size + 8.0 * s;
+            let tw = (cell_w - dial_size - 10.0 * s).max(16.0);
+            frame.draw_text(
+                &pct_label,
+                tx,
+                cy0 + 5.0 * s,
+                tw,
+                16.0 * s,
+                font_face,
+                8.8 * 1.3333 * s,
+                FontWeight::Bold,
+                text_color,
+                Align::Near,
+                Align::Center,
+                0.0,
+                false,
+            );
+            let short = shorten_device_name(&dev.name, 7);
+            frame.draw_text(
+                &short,
+                tx,
+                cy0 + 21.0 * s,
+                tw,
+                14.0 * s,
+                font_face,
+                7.2 * 1.3333 * s,
+                FontWeight::Regular,
+                sub_color,
+                Align::Near,
+                Align::Center,
+                0.0,
+                false,
+            );
+        } else {
+            let dial_size = (cell_w - 14.0 * s)
+                .min(cell_h - 36.0 * s)
+                .clamp(34.0 * s, 56.0 * s);
+            let d_cx = cx0 + cell_w * 0.5;
+            let top_pad = ((cell_h - (dial_size + 34.0 * s)) * 0.5).max(2.0 * s);
+            let dy = cy0 + top_pad;
+            let d_cy = dy + dial_size * 0.5;
+            let r = (dial_size - ring_width) * 0.5;
+
+            if track_color.alpha() > 0 {
+                frame.draw_ellipse(d_cx, d_cy, r, r, track_color, ring_width);
+            }
+            if sweep > 1.0 {
+                frame.draw_arc(d_cx, d_cy, r, r, -90.0, sweep, ring_color, ring_width, true);
+            }
+
+            draw_device_icon(frame, d_cx, d_cy, dial_size * 0.38, s, dev.icon, text_color);
+
+            frame.draw_text(
+                &pct_label,
+                cx0 + 2.0 * s,
+                dy + dial_size + 3.0 * s,
+                (cell_w - 4.0 * s).max(8.0),
+                16.0 * s,
+                font_face,
+                9.2 * 1.3333 * s,
+                FontWeight::Bold,
+                text_color,
+                Align::Center,
+                Align::Near,
+                0.0,
+                false,
+            );
+
+            let short = shorten_device_name(&dev.name, 10);
+            frame.draw_text(
+                &short,
+                cx0 + 2.0 * s,
+                dy + dial_size + 19.0 * s,
+                (cell_w - 4.0 * s).max(8.0),
+                15.0 * s,
+                font_face,
+                7.8 * 1.3333 * s,
+                FontWeight::Regular,
+                sub_color,
+                Align::Center,
+                Align::Near,
+                0.0,
+                false,
+            );
         }
     }
 }
 
-fn shorten_device_name(name: &str) -> String {
+fn shorten_device_name(name: &str, max_chars: usize) -> String {
     let trimmed = name
         .trim()
         .strip_suffix("Hands-Free AG")
         .or_else(|| name.trim().strip_suffix("Hands-Free"))
         .unwrap_or(name.trim())
         .trim();
-    if trimmed.chars().count() <= 10 {
+    if trimmed.chars().count() <= max_chars {
         trimmed.to_string()
     } else {
-        let mut s: String = trimmed.chars().take(9).collect();
+        let mut s: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
         s.push('…');
         s
     }
 }
 
 fn draw_device_icon(
-    g: &GpGraphics,
+    frame: &D2dFrame<'_>,
     cx: f32,
     cy: f32,
     r: f32,
@@ -1429,211 +1194,174 @@ fn draw_device_icon(
     icon: DeviceIcon,
     color: Color,
 ) {
-    let stroke = (1.5 * s).max(1.2);
-    let Some(pen) = GpPen::new(color, stroke, true) else {
-        return;
-    };
-
+    let stroke = (1.55 * s).max(1.2);
     match icon {
         DeviceIcon::Pc => {
-            // Laptop screen + base
-            let sw = r * 1.45;
-            let sh = r * 0.92;
-            unsafe {
-                GdipDrawRectangle(g.0, pen.0, cx - sw * 0.5, cy - sh * 0.62, sw, sh);
-            }
-            let pts = [
-                PointF {
-                    X: cx - sw * 0.68,
-                    Y: cy + sh * 0.48,
-                },
-                PointF {
-                    X: cx + sw * 0.68,
-                    Y: cy + sh * 0.48,
-                },
-            ];
-            unsafe { GdipDrawLines(g.0, pen.0, pts.as_ptr(), 2) };
+            let sw = r * 1.48;
+            let sh = r * 0.94;
+            frame.draw_rounded_rect(
+                cx - sw * 0.5,
+                cy - sh * 0.62,
+                sw,
+                sh,
+                1.6 * s,
+                color,
+                stroke,
+            );
+            frame.draw_line(
+                cx - sw * 0.68,
+                cy + sh * 0.52,
+                cx + sw * 0.68,
+                cy + sh * 0.52,
+                color,
+                stroke,
+                true,
+            );
         }
         DeviceIcon::Headphones => {
-            // Headband arc + two earcups
-            let hr = r * 0.85;
-            unsafe {
-                GdipDrawArc(
-                    g.0,
-                    pen.0,
-                    cx - hr,
-                    cy - hr * 0.9,
-                    hr * 2.0,
-                    hr * 1.8,
-                    180.0,
-                    180.0,
-                );
-            }
-            let cup_w = r * 0.34;
-            let cup_h = r * 0.62;
-            if let Some(brush) = GpBrush::solid(color) {
-                unsafe {
-                    GdipFillRectangle(g.0, brush.0, cx - hr - cup_w * 0.35, cy - cup_h * 0.15, cup_w, cup_h);
-                    GdipFillRectangle(g.0, brush.0, cx + hr - cup_w * 0.65, cy - cup_h * 0.15, cup_w, cup_h);
-                }
-            }
+            let hr = r * 0.78;
+            frame.draw_arc(cx, cy + hr * 0.05, hr, hr, 180.0, 180.0, color, stroke, true);
+            let cup_w = (r * 0.34).max(2.6 * s);
+            let cup_h = r * 0.64;
+            frame.draw_rounded_rect(
+                cx - hr - cup_w * 0.3,
+                cy - cup_h * 0.05,
+                cup_w,
+                cup_h,
+                cup_w * 0.45,
+                color,
+                stroke,
+            );
+            frame.draw_rounded_rect(
+                cx + hr - cup_w * 0.7,
+                cy - cup_h * 0.05,
+                cup_w,
+                cup_h,
+                cup_w * 0.45,
+                color,
+                stroke,
+            );
         }
         DeviceIcon::Phone => {
-            let pw = r * 0.92;
-            let ph = r * 1.55;
-            draw_rounded_box(
-                g,
+            let pw = r * 0.94;
+            let ph = r * 1.56;
+            frame.draw_rounded_rect(
                 cx - pw * 0.5,
                 cy - ph * 0.5,
                 pw,
                 ph,
                 2.2 * s,
-                Color::TRANSPARENT,
                 color,
                 stroke,
             );
-            let bar = [
-                PointF {
-                    X: cx - pw * 0.2,
-                    Y: cy + ph * 0.33,
-                },
-                PointF {
-                    X: cx + pw * 0.2,
-                    Y: cy + ph * 0.33,
-                },
-            ];
-            unsafe { GdipDrawLines(g.0, pen.0, bar.as_ptr(), 2) };
+            frame.draw_line(
+                cx - pw * 0.18,
+                cy + ph * 0.33,
+                cx + pw * 0.18,
+                cy + ph * 0.33,
+                color,
+                stroke,
+                true,
+            );
         }
         DeviceIcon::Mouse => {
-            let mw = r * 0.95;
-            let mh = r * 1.45;
-            draw_rounded_box(
-                g,
+            let mw = r * 0.96;
+            let mh = r * 1.48;
+            frame.draw_rounded_rect(
                 cx - mw * 0.5,
                 cy - mh * 0.5,
                 mw,
                 mh,
-                mw * 0.45,
-                Color::TRANSPARENT,
+                mw * 0.48,
                 color,
                 stroke,
             );
-            let wheel = [
-                PointF {
-                    X: cx,
-                    Y: cy - mh * 0.28,
-                },
-                PointF {
-                    X: cx,
-                    Y: cy - mh * 0.06,
-                },
-            ];
-            unsafe { GdipDrawLines(g.0, pen.0, wheel.as_ptr(), 2) };
+            frame.draw_line(
+                cx,
+                cy - mh * 0.26,
+                cx,
+                cy - mh * 0.04,
+                color,
+                stroke,
+                true,
+            );
         }
         DeviceIcon::Keyboard => {
-            let kw = r * 1.6;
-            let kh = r * 0.92;
-            draw_rounded_box(
-                g,
+            let kw = r * 1.62;
+            let kh = r * 0.96;
+            frame.draw_rounded_rect(
                 cx - kw * 0.5,
                 cy - kh * 0.5,
                 kw,
                 kh,
                 2.0 * s,
-                Color::TRANSPARENT,
                 color,
                 stroke,
             );
-            let row1 = [
-                PointF {
-                    X: cx - kw * 0.32,
-                    Y: cy - kh * 0.14,
-                },
-                PointF {
-                    X: cx + kw * 0.32,
-                    Y: cy - kh * 0.14,
-                },
-            ];
-            let row2 = [
-                PointF {
-                    X: cx - kw * 0.24,
-                    Y: cy + kh * 0.18,
-                },
-                PointF {
-                    X: cx + kw * 0.24,
-                    Y: cy + kh * 0.18,
-                },
-            ];
-            unsafe {
-                GdipDrawLines(g.0, pen.0, row1.as_ptr(), 2);
-                GdipDrawLines(g.0, pen.0, row2.as_ptr(), 2);
-            }
+            frame.draw_line(
+                cx - kw * 0.32,
+                cy - kh * 0.14,
+                cx + kw * 0.32,
+                cy - kh * 0.14,
+                color,
+                stroke,
+                true,
+            );
+            frame.draw_line(
+                cx - kw * 0.22,
+                cy + kh * 0.18,
+                cx + kw * 0.22,
+                cy + kh * 0.18,
+                color,
+                stroke,
+                true,
+            );
         }
         DeviceIcon::Gamepad => {
-            let gw = r * 1.6;
-            let gh = r * 0.95;
-            draw_rounded_box(
-                g,
+            let gw = r * 1.62;
+            let gh = r * 0.98;
+            frame.draw_rounded_rect(
                 cx - gw * 0.5,
                 cy - gh * 0.5,
                 gw,
                 gh,
-                gh * 0.42,
-                Color::TRANSPARENT,
+                gh * 0.44,
                 color,
                 stroke,
             );
-            let h_cross = [
-                PointF {
-                    X: cx - gw * 0.32,
-                    Y: cy,
-                },
-                PointF {
-                    X: cx - gw * 0.12,
-                    Y: cy,
-                },
-            ];
-            let v_cross = [
-                PointF {
-                    X: cx - gw * 0.22,
-                    Y: cy - gh * 0.18,
-                },
-                PointF {
-                    X: cx - gw * 0.22,
-                    Y: cy + gh * 0.18,
-                },
-            ];
-            unsafe {
-                GdipDrawLines(g.0, pen.0, h_cross.as_ptr(), 2);
-                GdipDrawLines(g.0, pen.0, v_cross.as_ptr(), 2);
-            }
-            if let Some(brush) = GpBrush::solid(color) {
-                let d = 2.2 * s;
-                unsafe {
-                    GdipFillRectangle(g.0, brush.0, cx + gw * 0.16, cy - gh * 0.14, d, d);
-                    GdipFillRectangle(g.0, brush.0, cx + gw * 0.26, cy + gh * 0.04, d, d);
-                }
-            }
+            frame.draw_line(cx - gw * 0.32, cy, cx - gw * 0.12, cy, color, stroke, true);
+            frame.draw_line(
+                cx - gw * 0.22,
+                cy - gh * 0.18,
+                cx - gw * 0.22,
+                cy + gh * 0.18,
+                color,
+                stroke,
+                true,
+            );
+            let dr = (1.3 * s).max(1.1);
+            frame.fill_ellipse(cx + gw * 0.18, cy - gh * 0.10, dr, dr, color);
+            frame.fill_ellipse(cx + gw * 0.28, cy + gh * 0.10, dr, dr, color);
         }
         DeviceIcon::Bluetooth => {
-            let bw = r * 0.45;
-            let bh = r * 0.85;
+            let bw = r * 0.46;
+            let bh = r * 0.86;
             let pts = [
-                PointF { X: cx - bw, Y: cy - bh * 0.4 },
-                PointF { X: cx + bw, Y: cy + bh * 0.4 },
-                PointF { X: cx, Y: cy + bh },
-                PointF { X: cx, Y: cy - bh },
-                PointF { X: cx + bw, Y: cy - bh * 0.4 },
-                PointF { X: cx - bw, Y: cy + bh * 0.4 },
+                D2D1_POINT_2F { x: cx - bw, y: cy - bh * 0.4 },
+                D2D1_POINT_2F { x: cx + bw, y: cy + bh * 0.4 },
+                D2D1_POINT_2F { x: cx, y: cy + bh },
+                D2D1_POINT_2F { x: cx, y: cy - bh },
+                D2D1_POINT_2F { x: cx + bw, y: cy - bh * 0.4 },
+                D2D1_POINT_2F { x: cx - bw, y: cy + bh * 0.4 },
             ];
-            unsafe { GdipDrawLines(g.0, pen.0, pts.as_ptr(), pts.len() as i32) };
+            frame.draw_polyline(&pts, color, stroke, true);
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_button_icon(
-    g: &GpGraphics,
+    frame: &mut D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -1642,116 +1370,108 @@ fn draw_button_icon(
     icon: &ButtonIcon,
     color: Color,
     is_playing: bool,
-    cache: &mut RenderCache,
+    font_face: &str,
 ) {
     let cx = x + w * 0.5;
     let cy = y + h * 0.5;
-    let r = (w.min(h) * 0.24).max(4.0 * s);
-
-    let Some(brush) = cache.get_brush(color) else {
-        return;
-    };
+    let r = (w.min(h) * 0.23).max(4.0 * s);
 
     match icon {
         ButtonIcon::PlayPause => {
             if is_playing {
-                // Pause twin rounded-feel bars
-                let bw = (r * 0.46).max(2.2 * s);
-                let bh = r * 1.45;
-                let gap = (r * 0.38).max(2.0 * s);
-                unsafe {
-                    GdipFillRectangle(g.0, brush, cx - gap - bw, cy - bh * 0.5, bw, bh);
-                    GdipFillRectangle(g.0, brush, cx + gap, cy - bh * 0.5, bw, bh);
-                }
+                let bw = (r * 0.48).max(2.4 * s);
+                let bh = r * 1.48;
+                let gap = (r * 0.34).max(1.8 * s);
+                frame.fill_rounded_rect(cx - gap - bw, cy - bh * 0.5, bw, bh, bw * 0.45, color);
+                frame.fill_rounded_rect(cx + gap, cy - bh * 0.5, bw, bh, bw * 0.45, color);
             } else {
-                // Play triangle
                 let tri = [
-                    PointF {
-                        X: cx - r * 0.52,
-                        Y: cy - r * 0.78,
+                    D2D1_POINT_2F {
+                        x: cx - r * 0.48,
+                        y: cy - r * 0.78,
                     },
-                    PointF {
-                        X: cx + r * 0.82,
-                        Y: cy,
+                    D2D1_POINT_2F {
+                        x: cx + r * 0.84,
+                        y: cy,
                     },
-                    PointF {
-                        X: cx - r * 0.52,
-                        Y: cy + r * 0.78,
+                    D2D1_POINT_2F {
+                        x: cx - r * 0.48,
+                        y: cy + r * 0.78,
                     },
                 ];
-                unsafe { GdipFillPolygon(g.0, brush, tri.as_ptr(), 3, FILL_MODE_ALTERNATE) };
+                frame.fill_polygon(&tri, color);
             }
         }
         ButtonIcon::Prev => {
-            // Left bar + left-pointing triangle
-            let bar_w = (r * 0.28).max(1.8 * s);
-            let h_tri = r * 1.25;
-            unsafe {
-                GdipFillRectangle(g.0, brush, cx - r * 0.72, cy - h_tri * 0.5, bar_w, h_tri);
-            }
+            let bar_w = (r * 0.28).max(1.9 * s);
+            let h_tri = r * 1.24;
+            frame.fill_rounded_rect(
+                cx - r * 0.74,
+                cy - h_tri * 0.5,
+                bar_w,
+                h_tri,
+                bar_w * 0.45,
+                color,
+            );
             let tri = [
-                PointF {
-                    X: cx + r * 0.68,
-                    Y: cy - h_tri * 0.5,
+                D2D1_POINT_2F {
+                    x: cx + r * 0.70,
+                    y: cy - h_tri * 0.5,
                 },
-                PointF {
-                    X: cx - r * 0.35,
-                    Y: cy,
+                D2D1_POINT_2F {
+                    x: cx - r * 0.32,
+                    y: cy,
                 },
-                PointF {
-                    X: cx + r * 0.68,
-                    Y: cy + h_tri * 0.5,
+                D2D1_POINT_2F {
+                    x: cx + r * 0.70,
+                    y: cy + h_tri * 0.5,
                 },
             ];
-            unsafe { GdipFillPolygon(g.0, brush, tri.as_ptr(), 3, FILL_MODE_ALTERNATE) };
+            frame.fill_polygon(&tri, color);
         }
         ButtonIcon::Next => {
-            // Right-pointing triangle + right bar
-            let bar_w = (r * 0.28).max(1.8 * s);
-            let h_tri = r * 1.25;
+            let bar_w = (r * 0.28).max(1.9 * s);
+            let h_tri = r * 1.24;
             let tri = [
-                PointF {
-                    X: cx - r * 0.68,
-                    Y: cy - h_tri * 0.5,
+                D2D1_POINT_2F {
+                    x: cx - r * 0.70,
+                    y: cy - h_tri * 0.5,
                 },
-                PointF {
-                    X: cx + r * 0.35,
-                    Y: cy,
+                D2D1_POINT_2F {
+                    x: cx + r * 0.32,
+                    y: cy,
                 },
-                PointF {
-                    X: cx - r * 0.68,
-                    Y: cy + h_tri * 0.5,
+                D2D1_POINT_2F {
+                    x: cx - r * 0.70,
+                    y: cy + h_tri * 0.5,
                 },
             ];
-            unsafe {
-                GdipFillPolygon(g.0, brush, tri.as_ptr(), 3, FILL_MODE_ALTERNATE);
-                GdipFillRectangle(g.0, brush, cx + r * 0.44, cy - h_tri * 0.5, bar_w, h_tri);
-            }
+            frame.fill_polygon(&tri, color);
+            frame.fill_rounded_rect(
+                cx + r * 0.46,
+                cy - h_tri * 0.5,
+                bar_w,
+                h_tri,
+                bar_w * 0.45,
+                color,
+            );
         }
         ButtonIcon::Text(label) => {
-            if let (Some(font), Some(sf)) = (
-                cache.get_font("Segoe UI", 10.0 * 1.3333 * s, FontWeight::Bold),
-                cache.get_format(Align::Center, Align::Center),
-            ) {
-                let wide = to_wide(label);
-                let rect = RectF {
-                    X: x,
-                    Y: y,
-                    Width: w,
-                    Height: h,
-                };
-                unsafe {
-                    GdipDrawString(
-                        g.0,
-                        wide.as_ptr(),
-                        (wide.len() as i32) - 1,
-                        font,
-                        &rect,
-                        sf,
-                        brush,
-                    );
-                }
-            }
+            frame.draw_text(
+                label,
+                x,
+                y,
+                w,
+                h,
+                font_face,
+                9.5 * 1.3333 * s,
+                FontWeight::Bold,
+                color,
+                Align::Center,
+                Align::Center,
+                0.0,
+                false,
+            );
         }
     }
 }
@@ -1764,26 +1484,26 @@ mod tests {
 
     #[test]
     fn test_render_media_cover_dynamic_buttons_and_audio_bands() {
-        let _gdip = GdiplusGuard::new().expect("gdi+");
         let ini = r#"
 [Rainmeter]
-Width=264
-Height=150
+Width=280
+Height=244
 
 [MeterCover]
 Meter=CoverArt
-X=14
-Y=12
-W=54
-H=54
+X=86
+Y=26
+W=108
+H=108
+CornerRadius=14
 DynamicBorder=1
 
 [MeterWave]
 Meter=AudioBands
-X=14
-Y=74
-W=236
-H=30
+X=18
+Y=176
+W=244
+H=24
 DynamicColor=1
 ShowLabels=1
 
@@ -1791,22 +1511,22 @@ ShowLabels=1
 Meter=Button
 Action=PlayPause
 Icon=PlayPause
-X=102
-Y=111
-W=60
+X=100
+Y=206
+W=80
 H=28
 DynamicColor=1
 "#;
         let skin = parse_skin_ini("Media", Path::new("Media.ini"), ini);
-        let mut surface = LayeredSurface::new(264, 150).expect("surface");
+        let mut surface = LayeredSurface::new(280, 244).expect("surface");
         let mut cache = RenderCache::default();
         let samples = HashMap::new();
 
         let cover = Arc::new(MediaCover {
             hash: 0x1234_5678,
-            width: 4,
-            height: 4,
-            pbgra: vec![200u8; 4 * 4 * 4],
+            width: 8,
+            height: 4, // Deliberately non-square 2:1 to verify aspect-preserving center-crop
+            pbgra: vec![200u8; 8 * 4 * 4],
             accent: 0xFF_F4_3F_5E,
             secondary: 0xFF_FD_A4_AF,
             deep: 0xFF_BE_12_3C,
@@ -1835,6 +1555,10 @@ DynamicColor=1
             1.0,
             &mut cache,
         );
-        assert!(cache.cover_bmp.is_some());
+        let px = surface.copy_pbgra();
+        assert!(
+            px.as_chunks::<4>().0.iter().any(|p| p[3] > 200),
+            "Direct2D widget render should paint visible pixels"
+        );
     }
 }

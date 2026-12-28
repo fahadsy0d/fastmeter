@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod control_center;
+mod d2d;
 mod desktop_host;
 mod devices;
 mod grid;

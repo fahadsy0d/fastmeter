@@ -2,7 +2,9 @@
 //! token) driving a chromeless Windows Edge App Mode (`--app=`) UI. Zero external crates,
 //! zero DLLs, and 0 MB browser RAM when the Studio window is closed.
 
-use crate::styles::{encode_thumb_as_bmp, ThumbImage, WidgetColorSlot, WidgetSize};
+use crate::styles::{
+    encode_thumb_as_bmp, ThumbImage, WidgetColorSlot, WidgetSize, BUNDLED_FONT_BYTES,
+};
 use crate::win32::*;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -347,6 +349,25 @@ fn handle_connection(
                 .map(|g| g.clone())
                 .unwrap_or_else(|_| "{}".to_string());
             write_response(&mut stream, "200 OK", "application/json", json.as_bytes());
+        }
+        ("GET", "/api/font") => {
+            let name = query_params.get("file").map(|s| s.as_str()).unwrap_or("");
+            let idx = match name {
+                "PlusJakartaSans-Regular.ttf" => Some(0),
+                "PlusJakartaSans-Bold.ttf" => Some(1),
+                "Outfit-Regular.ttf" => Some(2),
+                "Outfit-Bold.ttf" => Some(3),
+                "Figtree-Regular.ttf" => Some(4),
+                "Figtree-Bold.ttf" => Some(5),
+                "JetBrainsMono-Regular.ttf" => Some(6),
+                "JetBrainsMono-Bold.ttf" => Some(7),
+                _ => None,
+            };
+            if let Some(bytes) = idx.and_then(|i| BUNDLED_FONT_BYTES.get(i)) {
+                write_response(&mut stream, "200 OK", "font/ttf", bytes);
+            } else {
+                write_response(&mut stream, "404 Not Found", "text/plain", b"missing");
+            }
         }
         ("GET", "/api/thumb/wp") => {
             let name = query_params.get("name").cloned().unwrap_or_default();

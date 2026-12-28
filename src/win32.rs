@@ -43,6 +43,7 @@ pub const LWA_ALPHA: DWORD = 0x0000_0002;
 pub const GWL_STYLE: i32 = -16;
 pub const SMTO_NORMAL: UINT = 0x0000;
 pub const SPI_SETDESKWALLPAPER: UINT = 0x0014;
+pub const SPI_GETDESKWALLPAPER: UINT = 0x0073;
 pub const SPIF_SENDCHANGE: UINT = 0x0002;
 
 // Window messages
@@ -1075,6 +1076,7 @@ unsafe extern "system" {
         brush: *const c_void,
     ) -> i32;
     pub fn GdipCreateBitmapFromStream(stream: *mut c_void, bitmap: *mut *mut c_void) -> i32;
+    pub fn GdipCreateBitmapFromFile(filename: *const u16, bitmap: *mut *mut c_void) -> i32;
     pub fn GdipCreateBitmapFromScan0(
         width: i32,
         height: i32,

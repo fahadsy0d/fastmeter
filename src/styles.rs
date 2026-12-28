@@ -1205,9 +1205,9 @@ fn build_media_sized_ini(look: &DesktopLook, size: WidgetSize, x: i32, y: i32, s
         WidgetSize::Medium => format!(
             "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_MEDIUM}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=14\r\nY=14\r\nW=66\r\nH=66\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=90\r\nY=14\r\nW=176\r\nH=14\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=90\r\nY=30\r\nW=176\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Left\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=90\r\nY=52\r\nW=176\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=90\r\nY=78\r\nW=50\r\nH=26\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=146\r\nY=78\r\nW=64\r\nH=26\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=8\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=216\r\nY=78\r\nW=50\r\nH=26\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=8\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
         ),
-        // Large (1x4): 280 x 244 tall album-art cassette deck + live audio wave
+        // Large (1x4): 280 x 244 tall album-art cassette deck with 1:1 square cover + live audio wave
         WidgetSize::Large => format!(
-            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=10\r\nW=120\r\nH=16\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=150\r\nY=10\r\nW=114\r\nH=16\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=18\r\nY=30\r\nW=244\r\nH=98\r\nCornerRadius=12\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=134\r\nW=248\r\nH=20\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=16\r\nY=154\r\nW=248\r\nH=16\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=174\r\nW=244\r\nH=26\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=18\r\nY=206\r\nW=74\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=100\r\nY=206\r\nW=80\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=188\r\nY=206\r\nW=74\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
+            "[Rainmeter]\r\nUpdate=1000\r\nX={x}\r\nY={y}\r\nWidth={BENTO_COL_W}\r\nHeight={BENTO_H_LARGE}\r\nScale={sc_str}\r\nBackgroundColor={bg}\r\nCornerRadius={rad}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nFontFace={f}\r\nTextColor={tc}\r\nSubTextColor={sc}\r\nAccentColor={ac}\r\nPosition=Desktop\r\nDraggable=1\r\nClickThrough=0\r\nEnabled=1\r\n\r\n[MeasureTitle]\r\nMeasure=MediaTitle\r\n\r\n[MeasureArtist]\r\nMeasure=MediaArtist\r\n\r\n[MeasureStatus]\r\nMeasure=MediaStatus\r\n\r\n[MeterHeader]\r\nMeter=String\r\nX=16\r\nY=8\r\nW=120\r\nH=15\r\nText=Now Playing\r\nFontFace={f}\r\nFontSize=8.5\r\nFontWeight=Bold\r\nFontColor={sc}\r\nStringAlign=Left\r\n\r\n[MeterStatus]\r\nMeter=String\r\nX=150\r\nY=8\r\nW=114\r\nH=15\r\nText=%MeasureStatus%\r\nFontFace={f}\r\nFontSize=8\r\nFontWeight=Bold\r\nFontColor={ac}\r\nStringAlign=Right\r\nDynamicColor=1\r\n\r\n[MeterCover]\r\nMeter=CoverArt\r\nX=86\r\nY=26\r\nW=108\r\nH=108\r\nCornerRadius=14\r\nBackColor={wave_bg}\r\nBorderColor={bd}\r\nBorderWidth=1\r\nDynamicBorder=1\r\n\r\n[MeterTitle]\r\nMeter=String\r\nX=16\r\nY=138\r\nW=248\r\nH=19\r\nText=%MeasureTitle%\r\nFontFace={f}\r\nFontSize=11\r\nFontWeight=Bold\r\nFontColor={tc}\r\nStringAlign=Center\r\n\r\n[MeterArtist]\r\nMeter=String\r\nX=16\r\nY=157\r\nW=248\r\nH=15\r\nText=%MeasureArtist%\r\nFontFace={f}\r\nFontSize=9\r\nFontColor={sc}\r\nStringAlign=Center\r\n\r\n[MeterWave]\r\nMeter=AudioBands\r\nX=18\r\nY=176\r\nW=244\r\nH=24\r\nBackColor={wave_bg}\r\nBassColor={ac}\r\nVoiceColor={tc}\r\nOthersColor={sc}\r\nLabelColor={sc}\r\nDynamicColor=1\r\nShowLabels=0\r\n\r\n[MeterBtnPrev]\r\nMeter=Button\r\nX=18\r\nY=206\r\nW=74\r\nH=28\r\nAction=Prev\r\nIcon=Prev\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n\r\n[MeterBtnPlay]\r\nMeter=Button\r\nX=100\r\nY=206\r\nW=80\r\nH=28\r\nAction=PlayPause\r\nIcon=PlayPause\r\nCornerRadius=10\r\nFillColor={ac}\r\nHoverColor={ac}\r\nIconColor={play_icon}\r\nDynamicColor=1\r\n\r\n[MeterBtnNext]\r\nMeter=Button\r\nX=188\r\nY=206\r\nW=74\r\nH=28\r\nAction=Next\r\nIcon=Next\r\nCornerRadius=10\r\nFillColor={btn_fill}\r\nHoverColor={btn_hover}\r\nIconColor={tc}\r\nDynamicColor=1\r\n"
         ),
         // Extra Large (2x3): 572 x 180 wide 2-column Studio EQ deck
         WidgetSize::ExtraLarge => format!(
@@ -1398,7 +1398,31 @@ pub fn render_widget_variant_preview(
         active: true,
     };
 
-    crate::renderer::render_skin(
+    let preview_backdrop = if skin.background_color.alpha() > 0 && skin.background_color.alpha() <= 218 {
+        DESKTOP_LOOKS
+            .iter()
+            .find(|l| l.id == variant.look_id)
+            .map(|look| {
+                let raw = render_shader_thumb(look.wallpaper, 160, 100);
+                let mon = RECT {
+                    left: 0,
+                    top: 0,
+                    right: w.max(600),
+                    bottom: h.max(360),
+                };
+                let wnd = RECT {
+                    left: (mon.right - w) / 2,
+                    top: (mon.bottom - h) / 2,
+                    right: (mon.right + w) / 2,
+                    bottom: (mon.bottom + h) / 2,
+                };
+                (crate::d2d::GlassBackdrop::from_image(look.wallpaper, &raw, mon), wnd)
+            })
+    } else {
+        None
+    };
+
+    crate::renderer::render_skin_with_backdrop(
         &mut surface,
         &skin,
         &samples,
@@ -1407,6 +1431,7 @@ pub fn render_widget_variant_preview(
         &audio,
         None,
         1.0,
+        preview_backdrop.as_ref().map(|(b, rc)| (b, *rc)),
         cache,
     );
 
@@ -2134,6 +2159,16 @@ mod tests {
                 assert!((parsed.scale - 1.25).abs() < 0.01);
                 assert!(!parsed.meters.is_empty(), "{} {:?} has no meters", v.id, sz);
                 for (mi, m) in parsed.meters.iter().enumerate() {
+                    if let crate::skin::MeterKind::CoverArt { .. } = m.kind {
+                        assert!(
+                            (m.w - m.h).abs() < 0.01,
+                            "{} {:?} CoverArt must be 1:1 square, got {}x{}",
+                            v.id,
+                            sz,
+                            m.w,
+                            m.h
+                        );
+                    }
                     assert!(
                         m.x < parsed.width as f32 && m.y < parsed.height as f32,
                         "{} {:?} meter #{mi} leaked outside canvas ({}, {}) vs ({}x{})",

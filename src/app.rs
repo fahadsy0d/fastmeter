@@ -5,6 +5,7 @@ use crate::control_center::{
     render_control_center, CcAction, CcTab, CcViewModel, ControlCenterWindow, CC_CLASS, CC_HEIGHT,
     CC_WIDTH,
 };
+use crate::d2d::{load_windows_desktop_wallpaper_thumb, GlassBackdrop};
 use crate::devices::DeviceWatcher;
 use crate::grid::{
     compute_auto_arrange, compute_snap, query_monitor_rects_for_point, query_work_area_for_hwnd,
@@ -13,7 +14,7 @@ use crate::grid::{
 use crate::ini::{load_skins_from_dir, update_widget_keys_in_ini};
 use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
-use crate::renderer::{render_skin, RenderCache};
+use crate::renderer::{render_skin_with_backdrop, RenderCache};
 use crate::skin::{ButtonAction, Color, MeasureKind, MeterKind, PositionMode, SkinConfig};
 use crate::studio::{json_escape, StudioCommand, StudioServer};
 use crate::styles::{
@@ -167,6 +168,8 @@ pub struct AppState {
     pub boot_ms: f64,
     pub timings: BootTimings,
     pub render_cache: RenderCache,
+    pub glass_backdrop: Option<GlassBackdrop>,
+    pub glass_backdrop_key: String,
     pub widget_class_wide: Vec<u16>,
     pub tray_class_wide: Vec<u16>,
     pub cc_class_wide: Vec<u16>,
@@ -237,6 +240,8 @@ impl AppState {
             boot_ms: 0.0,
             timings: BootTimings::default(),
             render_cache: RenderCache::default(),
+            glass_backdrop: None,
+            glass_backdrop_key: String::new(),
             widget_class_wide: to_wide(WIDGET_CLASS),
             tray_class_wide: to_wide(TRAY_CLASS),
             cc_class_wide: to_wide(CC_CLASS),
@@ -695,7 +700,13 @@ impl AppState {
                 w.max_history,
             );
             let tm1 = qpc_now();
-            render_skin(
+            let wnd_rc = RECT {
+                left: w.screen_x,
+                top: w.screen_y,
+                right: w.screen_x + w.surface.width,
+                bottom: w.screen_y + w.surface.height,
+            };
+            render_skin_with_backdrop(
                 &mut w.surface,
                 &w.skin,
                 &w.samples,
@@ -704,6 +715,7 @@ impl AppState {
                 &self.audio_bands,
                 w.hovered_meter,
                 w.render_scale,
+                self.glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
                 &mut self.render_cache,
             );
             let tm2 = qpc_now();
@@ -757,6 +769,13 @@ impl AppState {
                 self.wp_override.clone(),
             ));
             self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+        }
+        self.refresh_glass_backdrop();
+        if self.widgets.iter().any(|w| {
+            let a = w.skin.background_color.alpha();
+            a > 0 && a <= 218
+        }) {
+            self.refresh_all_widgets_now();
         }
         if self.tray_hwnd != 0 && (self.need_net || self.need_devices || self.need_media) {
             unsafe { SetTimer(self.tray_hwnd, TIMER_POST_BOOT_REFRESH, 180, ptr::null()) };
@@ -827,6 +846,52 @@ impl AppState {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
     }
 
+    /// Refresh the compact blurred wallpaper backdrop used for real Frosted Glass refraction.
+    pub fn refresh_glass_backdrop(&mut self) {
+        let (mon_rc, _) = query_monitor_rects_for_point(POINT { x: 0, y: 0 });
+        let wp_enabled = self.wallpaper.as_ref().is_some_and(|w| w.config.enabled);
+        if wp_enabled {
+            let active = self
+                .wallpaper
+                .as_ref()
+                .map(|w| w.config.active.clone())
+                .unwrap_or_default();
+            if active.to_ascii_lowercase().ends_with(".hlsl") {
+                let key = format!("shader:{active}");
+                if self.glass_backdrop_key != key {
+                    let raw = render_shader_thumb(&active, 240, 135);
+                    self.glass_backdrop = Some(GlassBackdrop::from_image(&key, &raw, mon_rc));
+                    self.glass_backdrop_key = key;
+                }
+                return;
+            }
+            if !active.is_empty() {
+                let key = format!("video:{active}");
+                if self.glass_backdrop_key == key {
+                    return;
+                }
+                if let Some(t) = self.thumb_cache.snapshot().get(&active) {
+                    self.glass_backdrop = Some(GlassBackdrop::from_image(&key, t, mon_rc));
+                    self.glass_backdrop_key = key;
+                    return;
+                }
+                self.thumb_cache.ensure_for_files(
+                    &self.wallpapers_dir,
+                    std::slice::from_ref(&active),
+                    self.tray_hwnd,
+                    WM_THUMB_READY,
+                );
+            }
+        }
+        let static_key = "win:static";
+        if self.glass_backdrop_key != static_key {
+            if let Some(raw) = load_windows_desktop_wallpaper_thumb(240, 135) {
+                self.glass_backdrop = Some(GlassBackdrop::from_image(static_key, &raw, mon_rc));
+                self.glass_backdrop_key = static_key.to_string();
+            }
+        }
+    }
+
     pub fn refresh_all_widgets_now(&mut self) {
         self.sampler.tick_shared(self.need_cpu, self.need_net);
         if let Some(ref dw) = self.device_watcher {
@@ -859,7 +924,13 @@ impl AppState {
                 &mut w.samples,
                 w.max_history,
             );
-            render_skin(
+            let wnd_rc = RECT {
+                left: w.screen_x,
+                top: w.screen_y,
+                right: w.screen_x + w.surface.width,
+                bottom: w.screen_y + w.surface.height,
+            };
+            render_skin_with_backdrop(
                 &mut w.surface,
                 &w.skin,
                 &w.samples,
@@ -868,6 +939,7 @@ impl AppState {
                 &self.audio_bands,
                 w.hovered_meter,
                 w.render_scale,
+                self.glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
                 &mut self.render_cache,
             );
             w.surface.present(w.hwnd, w.screen_x, w.screen_y);
@@ -880,12 +952,19 @@ impl AppState {
             sampler,
             audio_bands,
             render_cache,
+            glass_backdrop,
             ..
         } = self;
         let Some(w) = widgets.get_mut(widget_idx) else {
             return;
         };
-        render_skin(
+        let wnd_rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        render_skin_with_backdrop(
             &mut w.surface,
             &w.skin,
             &w.samples,
@@ -894,6 +973,7 @@ impl AppState {
             audio_bands,
             w.hovered_meter,
             w.render_scale,
+            glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
             render_cache,
         );
         w.surface.present(w.hwnd, w.screen_x, w.screen_y);
@@ -932,6 +1012,7 @@ impl AppState {
             audio_watcher,
             audio_bands,
             render_cache,
+            glass_backdrop,
             ..
         } = self;
         let Some(w) = widgets.get_mut(widget_idx) else {
@@ -960,7 +1041,13 @@ impl AppState {
             &mut w.samples,
             w.max_history,
         );
-        render_skin(
+        let wnd_rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        render_skin_with_backdrop(
             &mut w.surface,
             &w.skin,
             &w.samples,
@@ -969,6 +1056,7 @@ impl AppState {
             audio_bands,
             w.hovered_meter,
             w.render_scale,
+            glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
             render_cache,
         );
         w.surface.present(w.hwnd, w.screen_x, w.screen_y);
@@ -1653,8 +1741,28 @@ impl AppState {
                 is_builtin,
             ));
         }
+        let active_font = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.font_face.as_deref())
+            .unwrap_or("Plus Jakarta Sans");
+        let active_accent_hex = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.accent_color)
+            .map(|c| {
+                let v = c.argb();
+                format!("#{:02X}{:02X}{:02X}", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+            })
+            .unwrap_or_else(|| "#38BDF8".to_string());
+        let active_radius = self
+            .all_skins
+            .iter()
+            .find(|s| s.enabled && s.background_color.alpha() > 0)
+            .map(|s| s.corner_radius)
+            .unwrap_or(14.0);
         j.push_str(&format!(
-            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{}}}}}",
+            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{},\"active_font\":{},\"active_accent\":{},\"active_radius\":{:.0}}}}}",
             self.boot_ms,
             app_mem_mb,
             self.cached_logon_task,
@@ -1664,6 +1772,9 @@ impl AppState {
             self.studio_arrange_mode,
             self.global_scale,
             json_escape(self.active_look.as_deref().unwrap_or("")),
+            json_escape(active_font),
+            json_escape(&active_accent_hex),
+            active_radius,
         ));
         studio.update_state_json(j);
     }
@@ -2068,6 +2179,7 @@ impl AppState {
                     if let Some(ref mut wp) = self.wallpaper {
                         wp.set_active(look.wallpaper);
                     }
+                    self.refresh_glass_backdrop();
                     self.reload_skins(false);
                 }
             }
@@ -2108,6 +2220,8 @@ impl AppState {
                 if let Some(ref mut wp) = self.wallpaper {
                     wp.toggle_enabled();
                 }
+                self.refresh_glass_backdrop();
+                self.refresh_all_widgets_now();
             }
             CcAction::ToggleWpPause => {
                 if let Some(ref mut wp) = self.wallpaper {
@@ -2155,9 +2269,12 @@ impl AppState {
                 if let Some(ref mut wp) = self.wallpaper {
                     wp.set_active(&name);
                 }
+                self.refresh_glass_backdrop();
                 if self.match_wallpaper_colors {
                     self.widget_previews.clear();
                     self.apply_wallpaper_palette_to_all_skins();
+                } else {
+                    self.refresh_all_widgets_now();
                 }
             }
             CcAction::SelectWidgetCategory(cat) => {
@@ -2571,7 +2688,15 @@ unsafe extern "system" fn tray_wnd_proc(
             unsafe { (*app_ptr).process_studio_commands() };
             return 0;
         } else if msg == WM_THUMB_READY {
-            unsafe { (*app_ptr).sync_studio_state() };
+            unsafe {
+                let app = &mut *app_ptr;
+                let prev_key = app.glass_backdrop_key.clone();
+                app.refresh_glass_backdrop();
+                if app.glass_backdrop_key != prev_key {
+                    app.refresh_all_widgets_now();
+                }
+                app.sync_studio_state();
+            }
             return 0;
         } else if msg == WM_UPDATE_NOTIFY {
             if wparam == 1 {
@@ -2838,7 +2963,7 @@ unsafe extern "system" fn widget_wnd_proc(
                         alt_bypass,
                     )
                 };
-                let drag_rect = {
+                let (drag_rect, is_glass) = {
                     let w = &mut app.widgets[widget_idx];
                     w.screen_x = snap.x;
                     w.screen_y = snap.y;
@@ -2853,13 +2978,20 @@ unsafe extern "system" fn widget_wnd_proc(
                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                         );
                     }
-                    SnapRect {
-                        x: w.screen_x,
-                        y: w.screen_y,
-                        w: w.surface.width,
-                        h: w.surface.height,
-                    }
+                    let a = w.skin.background_color.alpha();
+                    (
+                        SnapRect {
+                            x: w.screen_x,
+                            y: w.screen_y,
+                            w: w.surface.width,
+                            h: w.surface.height,
+                        },
+                        a > 0 && a <= 218,
+                    )
                 };
+                if is_glass {
+                    app.repaint_single_widget(widget_idx);
+                }
                 if let Some(ref mut ov) = app.grid_overlay {
                     ov.render(
                         app.grid_snap_px,
