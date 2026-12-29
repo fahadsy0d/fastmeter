@@ -36,10 +36,13 @@ pub const WS_VISIBLE: DWORD = 0x1000_0000;
 pub const WS_EX_TRANSPARENT: DWORD = 0x0000_0020;
 pub const WS_EX_TOOLWINDOW: DWORD = 0x0000_0080;
 pub const WS_EX_TOPMOST: DWORD = 0x0000_0008;
+pub const WS_EX_APPWINDOW: DWORD = 0x0004_0000;
 pub const WS_EX_LAYERED: DWORD = 0x0008_0000;
 pub const WS_EX_NOREDIRECTIONBITMAP: DWORD = 0x0020_0000;
 pub const WS_EX_NOACTIVATE: DWORD = 0x0800_0000;
 pub const LWA_ALPHA: DWORD = 0x0000_0002;
+pub const DWMWA_EXTENDED_FRAME_BOUNDS: DWORD = 9;
+pub const DWMWA_CLOAKED: DWORD = 14;
 pub const GWL_STYLE: i32 = -16;
 pub const SMTO_NORMAL: UINT = 0x0000;
 pub const SPI_SETDESKWALLPAPER: UINT = 0x0014;
@@ -209,7 +212,7 @@ pub struct SIZE {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RECT {
     pub left: i32,
     pub top: i32,
@@ -593,6 +596,7 @@ unsafe extern "system" {
     pub fn RegisterApplicationRestart(pwzCommandLine: *const u16, dwFlags: DWORD) -> i32;
     pub fn GetLastError() -> DWORD;
     pub fn GetCurrentProcess() -> isize;
+    pub fn GetCurrentProcessId() -> DWORD;
     pub fn GetSystemTimes(
         lpIdleTime: *mut FILETIME,
         lpKernelTime: *mut FILETIME,
@@ -824,11 +828,18 @@ unsafe extern "system" {
     pub fn IsZoomed(hWnd: HWND) -> BOOL;
     pub fn IsIconic(hWnd: HWND) -> BOOL;
     pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
     pub fn SetLayeredWindowAttributes(
         hwnd: HWND,
         crKey: DWORD,
         bAlpha: BYTE,
         dwFlags: DWORD,
+    ) -> BOOL;
+    pub fn GetLayeredWindowAttributes(
+        hwnd: HWND,
+        pcrKey: *mut DWORD,
+        pbAlpha: *mut BYTE,
+        pdwFlags: *mut DWORD,
     ) -> BOOL;
     pub fn SendMessageTimeoutW(
         hWnd: HWND,
@@ -866,6 +877,16 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn timeBeginPeriod(uPeriod: UINT) -> UINT;
     pub fn timeEndPeriod(uPeriod: UINT) -> UINT;
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    pub fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        dwAttribute: DWORD,
+        pvAttribute: *mut c_void,
+        cbAttribute: DWORD,
+    ) -> i32;
 }
 
 #[repr(C)]

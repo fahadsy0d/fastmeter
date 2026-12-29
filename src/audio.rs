@@ -637,7 +637,12 @@ fn run_capture_loop(
             if let Ok(mut guard) = bands_out.lock() {
                 *guard = decayed;
             }
-            std::thread::park_timeout(Duration::from_millis(if decayed.active { 30 } else { 140 }));
+            if decayed.active {
+                std::thread::park_timeout(Duration::from_millis(30));
+            } else if !want_active.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+                // Zero wakeups / 0% CPU while paused until set_active(true) or Drop unparks us.
+                std::thread::park();
+            }
             continue;
         }
 

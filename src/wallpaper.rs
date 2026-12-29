@@ -335,6 +335,12 @@ const IID_IDXGI_DEVICE1: GUID = GUID {
     data3: 0x48BA,
     data4: [0xBA, 0x28, 0x07, 0x01, 0x43, 0xB4, 0x39, 0x2C],
 };
+const IID_IDXGI_DEVICE3: GUID = GUID {
+    data1: 0x6007_896C,
+    data2: 0x3244,
+    data3: 0x4AFD,
+    data4: [0xBF, 0x18, 0xA6, 0xD3, 0xBE, 0xDA, 0x50, 0x23],
+};
 const IID_IDXGI_FACTORY2: GUID = GUID {
     data1: 0x50C8_3A1C,
     data2: 0xE072,
@@ -870,6 +876,25 @@ impl D3DRenderer {
             .ok_or_else(|| "CreatePixelShader failed".to_string())?;
         self.active_ps = Some(ps);
         Ok(())
+    }
+
+    /// Clear pipeline bindings, flush pending GPU releases, and ask the DXGI/GPU driver
+    /// (`IDXGIDevice3::Trim`) to reclaim temporary video decoder & command-buffer memory.
+    fn trim_gpu(&self) {
+        unsafe {
+            type VoidFn = unsafe extern "system" fn(*mut c_void);
+            // ID3D11DeviceContext::ClearState (slot 110) + Flush (slot 111)
+            let clear_state: VoidFn = std::mem::transmute(self.context.vfn(110));
+            let flush: VoidFn = std::mem::transmute(self.context.vfn(111));
+            clear_state(self.context.raw());
+            flush(self.context.raw());
+
+            // IDXGIDevice3::Trim (slot 17)
+            if let Some(dxgi3) = self.device.qi(&IID_IDXGI_DEVICE3) {
+                let trim: VoidFn = std::mem::transmute(dxgi3.vfn(17));
+                trim(dxgi3.raw());
+            }
+        }
     }
 
     fn create_video_texture(&self, w: u32, h: u32) -> Option<(ComPtr, ComPtr)> {
@@ -1433,6 +1458,7 @@ struct VideoDecoder {
     pub is_nv12: bool,
     pub start_wall: Instant,
     pub first_pts_100ns: Option<i64>,
+    pub last_raw_pts_100ns: Option<i64>,
 }
 
 impl VideoDecoder {
@@ -1563,7 +1589,34 @@ impl VideoDecoder {
             is_nv12,
             start_wall: Instant::now(),
             first_pts_100ns: None,
+            last_raw_pts_100ns: None,
         })
+    }
+
+    fn seek_100ns(&mut self, pts_100ns: i64) {
+        if pts_100ns <= 0 {
+            return;
+        }
+        unsafe {
+            type SetPosFn = unsafe extern "system" fn(
+                *mut c_void,
+                *const GUID,
+                *const PROPVARIANT_I64,
+            ) -> i32;
+            let pos_fn: SetPosFn = std::mem::transmute(self.reader.vfn(8));
+            let pv = PROPVARIANT_I64 {
+                vt: 20, // VT_I8
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                hVal: pts_100ns,
+                _pad: [0; 8],
+            };
+            if pos_fn(self.reader.raw(), &GUID_NULL, &pv) == 0 {
+                self.first_pts_100ns = None;
+                self.start_wall = Instant::now();
+            }
+        }
     }
 
     fn read_next_frame(
@@ -1621,6 +1674,7 @@ impl VideoDecoder {
                     };
                     pos_fn(self.reader.raw(), &GUID_NULL, &pv);
                     self.first_pts_100ns = None;
+                    self.last_raw_pts_100ns = None;
                     self.start_wall = Instant::now();
                     if !sample_raw.is_null() {
                         drop(ComPtr(sample_raw as *mut _));
@@ -1775,6 +1829,7 @@ impl VideoDecoder {
                 }
 
                 let first = *self.first_pts_100ns.get_or_insert(ts);
+                self.last_raw_pts_100ns = Some(ts);
                 return Some((ts - first).max(0));
             }
             None
@@ -1871,6 +1926,7 @@ fn wallpaper_thread_main(
     let mut active_video: Option<(VideoDecoder, VideoSurface)> = None;
     let mut is_shader = false;
     let mut visible = true;
+    let mut has_presented_frame = false;
     let refresh_hz = query_display_refresh_hz();
     let mut shader_time = 0.0f64;
     let mut last_frame_instant = Instant::now();
@@ -1881,7 +1937,11 @@ fn wallpaper_thread_main(
     let mut on_battery = false;
     let wait_timer = HighResTimer::new();
     let mut was_paused = false;
+    let mut pause_started: Option<Instant> = None;
+    let mut deep_suspended = false;
+    let mut suspended_video_path: Option<PathBuf> = None;
     let mut last_video_pts_100ns: Option<i64> = None;
+    let mut last_video_raw_pts_100ns: Option<i64> = None;
     let mut last_video_render = Instant::now() - Duration::from_secs(1);
     let mut last_pause_check = Instant::now() - Duration::from_secs(1);
     let mut pause_reason = PauseReason::None;
@@ -1907,9 +1967,14 @@ fn wallpaper_thread_main(
             }
         }
         if reload {
+            let had_video = active_video.is_some();
             active_video = None;
             is_shader = false;
             last_video_pts_100ns = None;
+            last_video_raw_pts_100ns = None;
+            suspended_video_path = None;
+            deep_suspended = false;
+            pause_started = None;
 
             if !cfg.enabled {
                 if visible {
@@ -1917,13 +1982,20 @@ fn wallpaper_thread_main(
                     restore_desktop_wallpaper();
                     visible = false;
                 }
+                has_presented_frame = false;
+                renderer.trim_gpu();
+                trim_process_working_set();
             } else {
-                if !visible {
-                    host = probe_desktop_host();
-                    attach_wallpaper_window(hwnd, &host);
-                    unsafe { ShowWindow(hwnd, SW_SHOWNA) };
-                    visible = true;
-                }
+                pause_reason =
+                    check_pause_reason(user_paused, cfg.pause_on_fullscreen, cfg.pause_on_battery);
+                last_pause_check = Instant::now();
+                let code = match pause_reason {
+                    PauseReason::None => 0,
+                    PauseReason::UserPaused => 1,
+                    PauseReason::FullscreenApp => 2,
+                    PauseReason::OnBattery => 3,
+                };
+                last_pause_reason.store(code, Ordering::Relaxed);
                 let path = dir.join(&cfg.active);
                 let ext = path
                     .extension()
@@ -1931,6 +2003,15 @@ fn wallpaper_thread_main(
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 if ext == "hlsl" {
+                    if !visible && (pause_reason == PauseReason::None || has_presented_frame) {
+                        host = probe_desktop_host();
+                        attach_wallpaper_window(hwnd, &host);
+                        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                        visible = true;
+                    } else if pause_reason != PauseReason::None && !has_presented_frame && visible {
+                        unsafe { ShowWindow(hwnd, SW_HIDE) };
+                        visible = false;
+                    }
                     match std::fs::read_to_string(&path) {
                         Ok(src) => match renderer.load_shader_source(&src) {
                             Ok(()) => {
@@ -1952,19 +2033,44 @@ fn wallpaper_thread_main(
                             }
                         }
                     }
-                } else if let Some(dec) = VideoDecoder::open(&path, renderer.dxgi_mgr.as_ref()) {
-                    if let Some(surface) =
-                        renderer.create_video_surface(dec.width, dec.height, dec.is_nv12)
-                    {
-                        active_video = Some((dec, surface));
-                        if let Ok(mut g) = last_error.lock() {
-                            *g = None;
+                    if had_video {
+                        renderer.trim_gpu();
+                        trim_process_working_set();
+                    }
+                } else if pause_reason != PauseReason::None {
+                    // Screen is already covered or paused on load: defer heavy 4K decoder
+                    // allocation until the desktop is uncovered so idle RAM stays near zero.
+                    suspended_video_path = Some(path);
+                    deep_suspended = true;
+                    was_paused = true;
+                    pause_started = Some(Instant::now());
+                    if !has_presented_frame && visible {
+                        unsafe { ShowWindow(hwnd, SW_HIDE) };
+                        visible = false;
+                    }
+                    renderer.trim_gpu();
+                    trim_process_working_set();
+                } else {
+                    if !visible {
+                        host = probe_desktop_host();
+                        attach_wallpaper_window(hwnd, &host);
+                        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                        visible = true;
+                    }
+                    if let Some(dec) = VideoDecoder::open(&path, renderer.dxgi_mgr.as_ref()) {
+                        if let Some(surface) =
+                            renderer.create_video_surface(dec.width, dec.height, dec.is_nv12)
+                        {
+                            active_video = Some((dec, surface));
+                            if let Ok(mut g) = last_error.lock() {
+                                *g = None;
+                            }
+                        } else if let Ok(mut g) = last_error.lock() {
+                            *g = Some(format!("GPU texture allocation failed for {}", cfg.active));
                         }
                     } else if let Ok(mut g) = last_error.lock() {
-                        *g = Some(format!("GPU texture allocation failed for {}", cfg.active));
+                        *g = Some(format!("Could not open video {}", cfg.active));
                     }
-                } else if let Ok(mut g) = last_error.lock() {
-                    *g = Some(format!("Could not open video {}", cfg.active));
                 }
             }
             last_frame_instant = Instant::now();
@@ -1972,11 +2078,16 @@ fn wallpaper_thread_main(
 
         if !cfg.enabled {
             last_pause_reason.store(1, Ordering::Relaxed);
-            wait_timer.sleep_pumping(Duration::from_millis(180));
+            wait_timer.sleep_pumping(Duration::from_millis(400));
             continue;
         }
 
-        if last_pause_check.elapsed() >= Duration::from_millis(400) {
+        let check_interval = if deep_suspended {
+            Duration::from_millis(380)
+        } else {
+            Duration::from_millis(400)
+        };
+        if last_pause_check.elapsed() >= check_interval {
             pause_reason =
                 check_pause_reason(user_paused, cfg.pause_on_fullscreen, cfg.pause_on_battery);
             let mut pwr = SYSTEM_POWER_STATUS::default();
@@ -1995,13 +2106,57 @@ fn wallpaper_thread_main(
 
         if pause_reason != PauseReason::None {
             was_paused = true;
-            wait_timer.sleep_pumping(Duration::from_millis(180));
+            let started = *pause_started.get_or_insert_with(Instant::now);
+            // After 2 seconds of continuous occlusion/pause, drop the video decoder & GPU
+            // surface pool (keeping the last presented swapchain frame frozen on screen)
+            // and trim GPU + OS working-set pages so background RAM drops near zero.
+            if !deep_suspended && started.elapsed() >= Duration::from_secs(2) {
+                if let Some((dec, _surface)) = active_video.take() {
+                    last_video_raw_pts_100ns = dec.last_raw_pts_100ns.or(last_video_raw_pts_100ns);
+                    suspended_video_path = Some(dir.join(&cfg.active));
+                }
+                renderer.trim_gpu();
+                trim_process_working_set();
+                deep_suspended = true;
+            }
+            let sleep_ms = if deep_suspended { 400 } else { 200 };
+            wait_timer.sleep_pumping(Duration::from_millis(sleep_ms));
             last_frame_instant = Instant::now();
             continue;
         }
+        pause_started = None;
         if was_paused {
             was_paused = false;
-            if let (Some((dec, _)), Some(last_pts)) = (&mut active_video, last_video_pts_100ns) {
+            if deep_suspended {
+                deep_suspended = false;
+                if let Some(path) = suspended_video_path.take() {
+                    if active_video.is_none() && cfg.enabled && !is_shader {
+                        if let Some(mut dec) = VideoDecoder::open(&path, renderer.dxgi_mgr.as_ref())
+                        {
+                            if let Some(surface) =
+                                renderer.create_video_surface(dec.width, dec.height, dec.is_nv12)
+                            {
+                                if let Some(raw_pts) = last_video_raw_pts_100ns {
+                                    dec.seek_100ns(raw_pts);
+                                }
+                                last_video_pts_100ns = None;
+                                active_video = Some((dec, surface));
+                                if let Ok(mut g) = last_error.lock() {
+                                    *g = None;
+                                }
+                            } else if let Ok(mut g) = last_error.lock() {
+                                *g = Some(format!(
+                                    "GPU texture allocation failed for {}",
+                                    cfg.active
+                                ));
+                            }
+                        } else if let Ok(mut g) = last_error.lock() {
+                            *g = Some(format!("Could not open video {}", cfg.active));
+                        }
+                    }
+                }
+            } else if let (Some((dec, _)), Some(last_pts)) = (&mut active_video, last_video_pts_100ns)
+            {
                 dec.start_wall = Instant::now() - Duration::from_nanos((last_pts as u64) * 100);
             }
         }
@@ -2051,6 +2206,7 @@ fn wallpaper_thread_main(
             let pts_100ns = dec.read_next_frame(&renderer, surface, skip_render);
             if let Some(pts) = pts_100ns {
                 last_video_pts_100ns = Some(pts);
+                last_video_raw_pts_100ns = dec.last_raw_pts_100ns;
                 if !skip_render {
                     let params = ShaderParams {
                         res_x: host.width as f32,
@@ -2068,6 +2224,13 @@ fn wallpaper_thread_main(
                     };
                     // DirectComposition is always composited on DWM VSync; PTS sleep paces frames cleanly.
                     renderer.render_frame(&params, Some(surface), 0);
+                    has_presented_frame = true;
+                    if !visible && cfg.enabled {
+                        host = probe_desktop_host();
+                        attach_wallpaper_window(hwnd, &host);
+                        unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                        visible = true;
+                    }
                     last_video_render = Instant::now();
                 }
 
@@ -2112,6 +2275,13 @@ fn wallpaper_thread_main(
             };
             let frame_start = Instant::now();
             renderer.render_frame(&params, None, sync_interval);
+            has_presented_frame = true;
+            if !visible && cfg.enabled {
+                host = probe_desktop_host();
+                attach_wallpaper_window(hwnd, &host);
+                unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                visible = true;
+            }
             let min_gap = Duration::from_nanos(1_000_000_000 / u64::from(target_shader_fps.max(1)));
             let spent = frame_start.elapsed();
             if min_gap > spent + Duration::from_millis(1) {
@@ -2438,6 +2608,8 @@ mod tests {
 
         drop(rgba_surf);
         drop(nv12_surf);
+        renderer.trim_gpu();
+        renderer.render_frame(&params, None, 0);
         drop(renderer);
         unsafe { DestroyWindow(hwnd) };
     }

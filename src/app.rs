@@ -172,6 +172,11 @@ pub struct AppState {
     pub peeking: bool,
     pub panel_visible: bool,
     pub last_shared_tick_ms: u64,
+    pub occlusion: crate::desktop_host::OcclusionState,
+    pub last_occlusion_check_ms: u64,
+    pub all_widgets_occluded: bool,
+    pub occluded_since_ms: u64,
+    pub trimmed_for_occlusion: bool,
     pub tray_hwnd: HWND,
     pub global_locked: bool,
     pub boot_start_qpc: i64,
@@ -252,6 +257,11 @@ impl AppState {
             peeking: false,
             panel_visible: true,
             last_shared_tick_ms: now_ms,
+            occlusion: crate::desktop_host::OcclusionState::default(),
+            last_occlusion_check_ms: 0,
+            all_widgets_occluded: false,
+            occluded_since_ms: 0,
+            trimmed_for_occlusion: false,
             tray_hwnd: 0,
             global_locked: false,
             boot_start_qpc,
@@ -1044,8 +1054,99 @@ impl AppState {
         w.surface.present(w.hwnd, w.screen_x, w.screen_y);
     }
 
+    fn is_widget_visible(&self, w: &WidgetInstance) -> bool {
+        if !self.panel_visible {
+            return false;
+        }
+        if self.peeking || w.skin.position != PositionMode::Desktop {
+            return true;
+        }
+        if self.control_center.is_some() || self.studio.as_ref().is_some_and(|s| s.is_open()) {
+            return true;
+        }
+        let rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        !self.occlusion.is_rect_covered(rc)
+    }
+
+    fn sync_watcher_activity(&self, any_visible: bool, any_audio_visible: bool) {
+        if let Some(ref aw) = self.audio_watcher {
+            aw.set_active(self.panel_visible && self.need_audio && any_audio_visible);
+        }
+        if let Some(ref mw) = self.media_watcher {
+            mw.set_active(self.panel_visible && self.need_media && any_visible);
+        }
+        if let Some(ref dw) = self.device_watcher {
+            dw.set_active(self.panel_visible && self.need_devices && any_visible);
+        }
+    }
+
     pub fn tick_widget(&mut self, widget_idx: usize) {
         let now_ms = unsafe { GetTickCount64() };
+        if self.last_occlusion_check_ms == 0
+            || now_ms.saturating_sub(self.last_occlusion_check_ms) >= 450
+        {
+            self.occlusion = crate::desktop_host::query_occlusion_state();
+            self.last_occlusion_check_ms = now_ms;
+        }
+
+        let any_visible = self.widgets.iter().any(|w| self.is_widget_visible(w));
+        let any_audio_visible = self
+            .widgets
+            .iter()
+            .any(|w| w.has_audio_bands && self.is_widget_visible(w));
+        self.sync_watcher_activity(any_visible, any_audio_visible);
+
+        if !any_visible {
+            if !self.all_widgets_occluded {
+                self.all_widgets_occluded = true;
+                self.occluded_since_ms = now_ms;
+                self.trimmed_for_occlusion = false;
+            }
+            // Drop any 33 ms (30 FPS) audio visualizer timers down to 1 s idle while covered.
+            for w in &mut self.widgets {
+                let idle_ms = w.skin.update_ms.max(1000);
+                if w.active_timer_ms < idle_ms {
+                    w.active_timer_ms = idle_ms;
+                    unsafe { SetTimer(w.hwnd, TIMER_WIDGET_UPDATE, idle_ms, ptr::null()) };
+                }
+            }
+            if !self.trimmed_for_occlusion && now_ms.saturating_sub(self.occluded_since_ms) >= 2000
+            {
+                self.trimmed_for_occlusion = true;
+                self.trim_memory_caches();
+            }
+            return;
+        }
+
+        if self.all_widgets_occluded {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            self.refresh_all_widgets_now();
+            return;
+        }
+
+        // Keep uncovered widgets live even on a partially covered screen, while skipping
+        // wasted D2D repaints on individual widgets hidden behind another window.
+        let this_visible = self
+            .widgets
+            .get(widget_idx)
+            .is_some_and(|w| self.is_widget_visible(w));
+        if !this_visible {
+            if let Some(w) = self.widgets.get_mut(widget_idx) {
+                let idle_ms = w.skin.update_ms.max(1000);
+                if w.active_timer_ms < idle_ms {
+                    w.active_timer_ms = idle_ms;
+                    unsafe { SetTimer(w.hwnd, TIMER_WIDGET_UPDATE, idle_ms, ptr::null()) };
+                }
+            }
+            return;
+        }
+
         if now_ms.saturating_sub(self.last_shared_tick_ms) >= 200 {
             self.sampler.tick_shared(self.need_cpu, self.need_net);
             if let Some(ref dw) = self.device_watcher {
@@ -1070,7 +1171,6 @@ impl AppState {
             }
             self.last_shared_tick_ms = now_ms;
         }
-        let panel_vis = self.panel_visible;
         let Self {
             widgets,
             sampler,
@@ -1085,7 +1185,6 @@ impl AppState {
         };
         if w.has_audio_bands {
             if let Some(aw) = audio_watcher.as_ref() {
-                aw.set_active(panel_vis);
                 *audio_bands = aw.snapshot();
             }
             let want_ms = if audio_bands.active || sampler.media.is_playing {
@@ -1167,6 +1266,15 @@ impl AppState {
                 );
             }
         }
+        if self.peeking {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            let any_audio = self.widgets.iter().any(|w| w.has_audio_bands);
+            self.sync_watcher_activity(true, any_audio);
+            self.refresh_all_widgets_now();
+        } else {
+            self.last_occlusion_check_ms = 0;
+        }
     }
 
     pub fn toggle_panel_visibility(&mut self) {
@@ -1194,6 +1302,17 @@ impl AppState {
                     );
                 }
             }
+        }
+        if self.panel_visible {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            self.last_occlusion_check_ms = 0;
+            let any_audio = self.widgets.iter().any(|w| w.has_audio_bands);
+            self.sync_watcher_activity(true, any_audio);
+            self.refresh_all_widgets_now();
+        } else {
+            self.sync_watcher_activity(false, false);
+            self.trim_memory_caches();
         }
     }
 

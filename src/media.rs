@@ -87,6 +87,7 @@ pub fn send_media_action(action: MediaAction) {
 
 pub struct MediaWatcher {
     state: Arc<Mutex<MediaState>>,
+    want_active: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -94,9 +95,11 @@ pub struct MediaWatcher {
 impl MediaWatcher {
     pub fn start() -> Self {
         let state = Arc::new(Mutex::new(MediaState::default()));
+        let want_active = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
 
         let st = Arc::clone(&state);
+        let wa = Arc::clone(&want_active);
         let sp = Arc::clone(&stop);
 
         let thread = std::thread::spawn(move || unsafe {
@@ -108,6 +111,12 @@ impl MediaWatcher {
             let mut cover_retries: u8 = 0;
 
             while !sp.load(Ordering::Relaxed) {
+                if !wa.load(Ordering::Acquire) {
+                    if !wa.load(Ordering::Acquire) && !sp.load(Ordering::Acquire) {
+                        std::thread::park();
+                    }
+                    continue;
+                }
                 if mgr.is_none() {
                     mgr = acquire_session_manager();
                 }
@@ -150,8 +159,18 @@ impl MediaWatcher {
 
         Self {
             state,
+            want_active,
             stop,
             thread: Some(thread),
+        }
+    }
+
+    pub fn set_active(&self, active: bool) {
+        let prev = self.want_active.swap(active, Ordering::AcqRel);
+        if active && !prev {
+            if let Some(ref h) = self.thread {
+                h.thread().unpark();
+            }
         }
     }
 
