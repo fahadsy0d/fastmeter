@@ -193,6 +193,7 @@ pub const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
 pub const IMAGE_LOCK_MODE_READ: UINT = 0x0001;
 pub const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
 pub const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
+pub const ENCODER_PARAMETER_VALUE_TYPE_LONG: DWORD = 4;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const CLSCTX_ALL: DWORD = 0x17;
 pub const COINIT_MULTITHREADED: DWORD = 0x0;
@@ -666,6 +667,22 @@ pub struct GpRectI {
     pub Height: i32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpEncoderParameter {
+    pub Guid: GUID,
+    pub NumberOfValues: DWORD,
+    pub Type: DWORD,
+    pub Value: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpEncoderParameters {
+    pub Count: UINT,
+    pub Parameter: [GpEncoderParameter; 1],
+}
+
 #[repr(C, packed(1))]
 #[derive(Clone, Copy)]
 pub struct WAVEFORMATEX {
@@ -1110,6 +1127,12 @@ unsafe extern "system" {
         format: i32,
         scan0: *mut u8,
         bitmap: *mut *mut c_void,
+    ) -> i32;
+    pub fn GdipSaveImageToFile(
+        image: *mut c_void,
+        filename: *const u16,
+        clsidEncoder: *const GUID,
+        encoderParams: *const GpEncoderParameters,
     ) -> i32;
     pub fn GdipDisposeImage(image: *mut c_void) -> i32;
     pub fn GdipGetImageWidth(image: *mut c_void, width: *mut UINT) -> i32;

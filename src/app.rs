@@ -2262,6 +2262,7 @@ impl AppState {
                             }
                         }
                         let _ = std::fs::remove_file(self.wallpapers_dir.join(&name));
+                        crate::wallpaper::remove_poster_cache(&self.wallpapers_dir, &name);
                         self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
                     }
                 }
@@ -2611,6 +2612,7 @@ impl AppState {
                             .unwrap_or_else(|| "SilkMesh.hlsl".to_string());
                         wp.set_active(&fallback);
                         let _ = std::fs::remove_file(&target_path);
+                        crate::wallpaper::remove_poster_cache(&self.wallpapers_dir, &active);
                         self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
                     }
                 }

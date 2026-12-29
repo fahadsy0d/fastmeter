@@ -306,8 +306,23 @@ const D3D11_USAGE_STAGING: i32 = 3;
 const D3D11_BIND_SHADER_RESOURCE: UINT = 0x8;
 const D3D11_BIND_CONSTANT_BUFFER: UINT = 0x4;
 const D3D11_CPU_ACCESS_WRITE: UINT = 0x10000;
+const D3D11_CPU_ACCESS_READ: UINT = 0x20000;
+const D3D11_MAP_READ: i32 = 1;
 const D3D11_MAP_WRITE: i32 = 2;
 const D3D11_MAP_WRITE_DISCARD: i32 = 4;
+
+const CLSID_GDIPLUS_JPEG_ENCODER: GUID = GUID {
+    data1: 0x557C_F401,
+    data2: 0x1A04,
+    data3: 0x11D3,
+    data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+};
+const GDIPLUS_ENCODER_QUALITY: GUID = GUID {
+    data1: 0x1D5B_E4B5,
+    data2: 0xFA4A,
+    data3: 0x452D,
+    data4: [0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB],
+};
 const D3D11_SRV_DIMENSION_TEXTURE2D: i32 = 4;
 const D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST: i32 = 4;
 const D3D11_FILTER_MIN_MAG_MIP_LINEAR: i32 = 0x15;
@@ -897,6 +912,150 @@ impl D3DRenderer {
         }
     }
 
+    /// Paint a one-shot static BGRA poster image onto the DirectComposition swapchain
+    /// and immediately release the temporary upload texture (0 extra GPU/RAM overhead).
+    fn present_poster_bgra(&self, width: u32, height: u32, bgra: &[u8]) -> bool {
+        if width == 0 || height == 0 || bgra.len() < (width as usize) * (height as usize) * 4 {
+            return false;
+        }
+        let Some((tex, srv)) = self.create_video_texture(width, height) else {
+            return false;
+        };
+        self.upload_video_frame(&tex, bgra.as_ptr(), width * 4);
+        let surf = VideoSurface::Rgba { tex, srv };
+        let params = ShaderParams {
+            res_x: self.width as f32,
+            res_y: self.height as f32,
+            mouse_x: 0.5,
+            mouse_y: 0.5,
+            time: 0.0,
+            cpu: 0.0,
+            playing: 0.0,
+            aspect: (self.width as f32) / (self.height as f32).max(1.0),
+            vid_w: width as f32,
+            vid_h: height as f32,
+            _pad0: 0.0,
+            _pad1: 0.0,
+        };
+        self.render_frame(&params, Some(&surf), 0);
+        true
+    }
+
+    /// One-shot readback of the current swapchain backbuffer (must be called after `Draw`
+    /// and BEFORE `Present` on `FLIP_DISCARD` swapchains) to cache a native screen-res poster.
+    fn capture_backbuffer_bgra(&self) -> Option<(u32, u32, Vec<u8>)> {
+        let mut backbuf_raw = ptr::null_mut();
+        unsafe {
+            type GetBufFn =
+                unsafe extern "system" fn(*mut c_void, UINT, *const GUID, *mut *mut c_void) -> i32;
+            let f: GetBufFn = std::mem::transmute(self.swapchain.vfn(9));
+            if f(
+                self.swapchain.raw(),
+                0,
+                &IID_ID3D11_TEXTURE2D,
+                &mut backbuf_raw,
+            ) != 0
+                || backbuf_raw.is_null()
+            {
+                return None;
+            }
+        }
+        let backbuf = ComPtr(backbuf_raw as *mut _);
+
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: self.width,
+            Height: self.height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ,
+            MiscFlags: 0,
+        };
+        let mut stg_raw = ptr::null_mut();
+        unsafe {
+            type CreateTexFn = unsafe extern "system" fn(
+                *mut c_void,
+                *const D3D11_TEXTURE2D_DESC,
+                *const c_void,
+                *mut *mut c_void,
+            ) -> i32;
+            let f: CreateTexFn = std::mem::transmute(self.device.vfn(5));
+            if f(self.device.raw(), &desc, ptr::null(), &mut stg_raw) != 0 || stg_raw.is_null() {
+                return None;
+            }
+        }
+        let stg = ComPtr(stg_raw as *mut _);
+
+        unsafe {
+            type CopyResFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+            let copy_fn: CopyResFn = std::mem::transmute(self.context.vfn(47));
+            copy_fn(self.context.raw(), stg.raw(), backbuf.raw());
+
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE {
+                pData: ptr::null_mut(),
+                RowPitch: 0,
+                DepthPitch: 0,
+            };
+            type MapFn = unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                UINT,
+                i32,
+                UINT,
+                *mut D3D11_MAPPED_SUBRESOURCE,
+            ) -> i32;
+            let map_fn: MapFn = std::mem::transmute(self.context.vfn(14));
+            if map_fn(
+                self.context.raw(),
+                stg.raw(),
+                0,
+                D3D11_MAP_READ,
+                0,
+                &mut mapped,
+            ) != 0
+                || mapped.pData.is_null()
+            {
+                return None;
+            }
+
+            let w = self.width as usize;
+            let h = self.height as usize;
+            let row_bytes = w * 4;
+            let pitch = mapped.RowPitch as usize;
+            let mut out = if pitch >= row_bytes {
+                let mut buf = vec![0u8; row_bytes * h];
+                let src_base = mapped.pData as *const u8;
+                for y in 0..h {
+                    ptr::copy_nonoverlapping(
+                        src_base.add(y * pitch),
+                        buf.as_mut_ptr().add(y * row_bytes),
+                        row_bytes,
+                    );
+                }
+                Some(buf)
+            } else {
+                None
+            };
+
+            type UnmapFn = unsafe extern "system" fn(*mut c_void, *mut c_void, UINT);
+            let unmap_fn: UnmapFn = std::mem::transmute(self.context.vfn(15));
+            unmap_fn(self.context.raw(), stg.raw(), 0);
+
+            if let Some(ref mut buf) = out {
+                for px in buf.as_chunks_mut::<4>().0 {
+                    px[3] = 255;
+                }
+            }
+            out.map(|buf| (self.width, self.height, buf))
+        }
+    }
+
     fn create_video_texture(&self, w: u32, h: u32) -> Option<(ComPtr, ComPtr)> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
@@ -1230,6 +1389,25 @@ impl D3DRenderer {
         video: Option<&VideoSurface>,
         sync_interval: UINT,
     ) {
+        let _ = self.render_frame_inner(params, video, sync_interval, false);
+    }
+
+    fn render_frame_and_capture(
+        &self,
+        params: &ShaderParams,
+        video: Option<&VideoSurface>,
+        sync_interval: UINT,
+    ) -> Option<(u32, u32, Vec<u8>)> {
+        self.render_frame_inner(params, video, sync_interval, true)
+    }
+
+    fn render_frame_inner(
+        &self,
+        params: &ShaderParams,
+        video: Option<&VideoSurface>,
+        sync_interval: UINT,
+        capture: bool,
+    ) -> Option<(u32, u32, Vec<u8>)> {
         unsafe {
             // Update cbuffer
             let mut mapped = D3D11_MAPPED_SUBRESOURCE {
@@ -1292,10 +1470,7 @@ impl D3DRenderer {
             let ps_ptr = match video {
                 Some(VideoSurface::Nv12 { .. }) => self.video_nv12_ps.raw(),
                 Some(VideoSurface::Rgba { .. }) => self.video_ps.raw(),
-                None => match self.active_ps {
-                    Some(ref ps) => ps.raw(),
-                    None => return,
-                },
+                None => self.active_ps.as_ref()?.raw(),
             };
 
             type SetPsFn =
@@ -1334,9 +1509,16 @@ impl D3DRenderer {
             let draw_fn: DrawFn = std::mem::transmute(self.context.vfn(13));
             draw_fn(self.context.raw(), 3, 0);
 
+            let captured = if capture {
+                self.capture_backbuffer_bgra()
+            } else {
+                None
+            };
+
             type PresentFn = unsafe extern "system" fn(*mut c_void, UINT, UINT) -> i32;
             let pres_fn: PresentFn = std::mem::transmute(self.swapchain.vfn(8));
             pres_fn(self.swapchain.raw(), sync_interval, 0);
+            captured
         }
     }
 }
@@ -1837,6 +2019,176 @@ impl VideoDecoder {
     }
 }
 
+// --- Cached Wallpaper Poster Frames (instant 0-flash backdrop while loading) ---
+
+/// Return the on-disk cached JPEG poster path for a wallpaper file name.
+pub fn poster_path_for(wallpapers_dir: &Path, active_name: &str) -> PathBuf {
+    let safe: String = active_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = if safe.is_empty() {
+        "default".to_string()
+    } else {
+        safe
+    };
+    wallpapers_dir.join(".posters").join(format!("{stem}.jpg"))
+}
+
+/// Remove the cached poster JPEG when a user deletes a custom wallpaper.
+pub fn remove_poster_cache(wallpapers_dir: &Path, active_name: &str) {
+    let _ = std::fs::remove_file(poster_path_for(wallpapers_dir, active_name));
+}
+
+fn is_poster_fresh(poster: &Path, source: &Path) -> bool {
+    let (Ok(pm), Ok(sm)) = (std::fs::metadata(poster), std::fs::metadata(source)) else {
+        return false;
+    };
+    if pm.len() < 512 {
+        return false;
+    }
+    match (pm.modified(), sm.modified()) {
+        (Ok(pt), Ok(st)) => pt >= st,
+        _ => true,
+    }
+}
+
+fn save_bgra_as_jpeg(path: &Path, width: u32, height: u32, bgra: &[u8], quality: u32) -> bool {
+    if width == 0 || height == 0 || bgra.len() < (width as usize) * (height as usize) * 4 {
+        return false;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp_path = path.with_extension("jpg.tmp");
+    let wide_tmp = to_wide(&tmp_path.to_string_lossy());
+    let mut bmp: *mut c_void = ptr::null_mut();
+    let stride = (width as i32) * 4;
+    let st = unsafe {
+        GdipCreateBitmapFromScan0(
+            width as i32,
+            height as i32,
+            stride,
+            PIXEL_FORMAT_32BPP_ARGB,
+            bgra.as_ptr() as *mut u8,
+            &mut bmp,
+        )
+    };
+    if st != 0 || bmp.is_null() {
+        return false;
+    }
+
+    let mut q_val: DWORD = quality.clamp(50, 98);
+    let params = GpEncoderParameters {
+        Count: 1,
+        Parameter: [GpEncoderParameter {
+            Guid: GDIPLUS_ENCODER_QUALITY,
+            NumberOfValues: 1,
+            Type: ENCODER_PARAMETER_VALUE_TYPE_LONG,
+            Value: &mut q_val as *mut DWORD as *mut c_void,
+        }],
+    };
+    let save_st = unsafe {
+        GdipSaveImageToFile(
+            bmp,
+            wide_tmp.as_ptr(),
+            &CLSID_GDIPLUS_JPEG_ENCODER,
+            &params,
+        )
+    };
+    unsafe { GdipDisposeImage(bmp) };
+
+    if save_st != 0 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return false;
+    }
+    if std::fs::rename(&tmp_path, path).is_err() {
+        let _ = std::fs::remove_file(path);
+        if std::fs::rename(&tmp_path, path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return false;
+        }
+    }
+    true
+}
+
+fn load_poster_bgra(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    if !path.is_file() {
+        return None;
+    }
+    let wide = to_wide(&path.to_string_lossy());
+    let mut bmp: *mut c_void = ptr::null_mut();
+    if unsafe { GdipCreateBitmapFromFile(wide.as_ptr(), &mut bmp) } != 0 || bmp.is_null() {
+        return None;
+    }
+
+    let mut w = 0u32;
+    let mut h = 0u32;
+    if unsafe { GdipGetImageWidth(bmp, &mut w) } != 0
+        || unsafe { GdipGetImageHeight(bmp, &mut h) } != 0
+        || w == 0
+        || h == 0
+        || w > 7680
+        || h > 4320
+    {
+        unsafe { GdipDisposeImage(bmp) };
+        return None;
+    }
+
+    let rect = GpRectI {
+        X: 0,
+        Y: 0,
+        Width: w as i32,
+        Height: h as i32,
+    };
+    let mut data = GpBitmapData {
+        Width: 0,
+        Height: 0,
+        Stride: 0,
+        PixelFormat: 0,
+        Scan0: ptr::null_mut(),
+        Reserved: 0,
+    };
+    let locked = unsafe {
+        GdipBitmapLockBits(
+            bmp,
+            &rect,
+            IMAGE_LOCK_MODE_READ,
+            PIXEL_FORMAT_32BPP_ARGB,
+            &mut data,
+        )
+    };
+    if locked != 0 || data.Scan0.is_null() {
+        unsafe { GdipDisposeImage(bmp) };
+        return None;
+    }
+
+    let row_bytes = (w as usize) * 4;
+    let mut out = vec![0u8; row_bytes * (h as usize)];
+    let stride = data.Stride;
+    let base = data.Scan0 as *const u8;
+    unsafe {
+        for y in 0..(h as usize) {
+            let src = if stride >= 0 {
+                base.add(y * (stride as usize))
+            } else {
+                base.sub(y * (stride.unsigned_abs() as usize))
+            };
+            ptr::copy_nonoverlapping(src, out.as_mut_ptr().add(y * row_bytes), row_bytes);
+        }
+        GdipBitmapUnlockBits(bmp, &mut data);
+        GdipDisposeImage(bmp);
+    }
+
+    Some((w, h, out))
+}
+
 // --- Wallpaper Worker Thread ---
 
 const WALLPAPER_CLASS: &str = "FastMeterWallpaperClass";
@@ -1927,6 +2279,8 @@ fn wallpaper_thread_main(
     let mut is_shader = false;
     let mut visible = true;
     let mut has_presented_frame = false;
+    let mut poster_saved_for_current = false;
+    let mut frames_rendered_for_current = 0u32;
     let refresh_hz = query_display_refresh_hz();
     let mut shader_time = 0.0f64;
     let mut last_frame_instant = Instant::now();
@@ -1975,6 +2329,8 @@ fn wallpaper_thread_main(
             suspended_video_path = None;
             deep_suspended = false;
             pause_started = None;
+            poster_saved_for_current = false;
+            frames_rendered_for_current = 0;
 
             if !cfg.enabled {
                 if visible {
@@ -2002,6 +2358,58 @@ fn wallpaper_thread_main(
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
+
+                // Show a cached static poster image IMMEDIATELY onto the swapchain before
+                // opening any 4K decoder or shader so there is zero blank/OS-wallpaper flash.
+                let poster_file = poster_path_for(&dir, &cfg.active);
+                let mut presented_poster = false;
+                if is_poster_fresh(&poster_file, &path) {
+                    if let Some((pw, ph, bgra)) = load_poster_bgra(&poster_file) {
+                        if !visible {
+                            host = probe_desktop_host();
+                            attach_wallpaper_window(hwnd, &host);
+                            unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                            visible = true;
+                        }
+                        if renderer.present_poster_bgra(pw, ph, &bgra) {
+                            has_presented_frame = true;
+                            presented_poster = true;
+                            // Upgrade low-res fallback thumbnails once a real GPU frame renders.
+                            poster_saved_for_current =
+                                pw >= (host.width as u32).saturating_sub(16)
+                                    || ph >= (host.height as u32).saturating_sub(16);
+                        }
+                    }
+                }
+                if !presented_poster {
+                    let fallback = if ext == "hlsl" {
+                        Some(crate::styles::render_shader_thumb(&cfg.active, 320, 180))
+                    } else {
+                        crate::styles::extract_shell_thumbnail(&path, host.width, host.height)
+                    };
+                    if let Some(img) = fallback {
+                        if !visible {
+                            host = probe_desktop_host();
+                            attach_wallpaper_window(hwnd, &host);
+                            unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                            visible = true;
+                        }
+                        if renderer.present_poster_bgra(img.width, img.height, &img.pbgra) {
+                            has_presented_frame = true;
+                            presented_poster = true;
+                            if ext != "hlsl" {
+                                save_bgra_as_jpeg(
+                                    &poster_file,
+                                    img.width,
+                                    img.height,
+                                    &img.pbgra,
+                                    86,
+                                );
+                            }
+                        }
+                    }
+                }
+
                 if ext == "hlsl" {
                     if !visible && (pause_reason == PauseReason::None || has_presented_frame) {
                         host = probe_desktop_host();
@@ -2033,13 +2441,13 @@ fn wallpaper_thread_main(
                             }
                         }
                     }
-                    if had_video {
+                    if had_video || presented_poster {
                         renderer.trim_gpu();
                         trim_process_working_set();
                     }
                 } else if pause_reason != PauseReason::None {
-                    // Screen is already covered or paused on load: defer heavy 4K decoder
-                    // allocation until the desktop is uncovered so idle RAM stays near zero.
+                    // Screen is already covered or paused on load: keep the crisp static poster
+                    // visible on the swapchain while deferring 4K decoder allocation until uncover.
                     suspended_video_path = Some(path);
                     deep_suspended = true;
                     was_paused = true;
@@ -2223,7 +2631,23 @@ fn wallpaper_thread_main(
                         _pad1: 0.0,
                     };
                     // DirectComposition is always composited on DWM VSync; PTS sleep paces frames cleanly.
-                    renderer.render_frame(&params, Some(surface), 0);
+                    frames_rendered_for_current = frames_rendered_for_current.saturating_add(1);
+                    let want_poster_capture = !poster_saved_for_current
+                        && (frames_rendered_for_current == 1 || frames_rendered_for_current == 24);
+                    if want_poster_capture {
+                        if let Some((cw, ch, cbuf)) =
+                            renderer.render_frame_and_capture(&params, Some(surface), 0)
+                        {
+                            let poster_file = poster_path_for(&dir, &cfg.active);
+                            if save_bgra_as_jpeg(&poster_file, cw, ch, &cbuf, 88)
+                                && frames_rendered_for_current >= 24
+                            {
+                                poster_saved_for_current = true;
+                            }
+                        }
+                    } else {
+                        renderer.render_frame(&params, Some(surface), 0);
+                    }
                     has_presented_frame = true;
                     if !visible && cfg.enabled {
                         host = probe_desktop_host();
@@ -2274,7 +2698,19 @@ fn wallpaper_thread_main(
                 _pad1: 0.0,
             };
             let frame_start = Instant::now();
-            renderer.render_frame(&params, None, sync_interval);
+            frames_rendered_for_current = frames_rendered_for_current.saturating_add(1);
+            if !poster_saved_for_current && frames_rendered_for_current == 2 {
+                if let Some((cw, ch, cbuf)) =
+                    renderer.render_frame_and_capture(&params, None, sync_interval)
+                {
+                    let poster_file = poster_path_for(&dir, &cfg.active);
+                    if save_bgra_as_jpeg(&poster_file, cw, ch, &cbuf, 88) {
+                        poster_saved_for_current = true;
+                    }
+                }
+            } else {
+                renderer.render_frame(&params, None, sync_interval);
+            }
             has_presented_frame = true;
             if !visible && cfg.enabled {
                 host = probe_desktop_host();
@@ -2528,6 +2964,40 @@ mod tests {
     }
 
     #[test]
+    fn poster_jpeg_save_and_load_roundtrip() {
+        let _gdip = GdiplusGuard::new().expect("GdiplusStartup failed");
+        let dir = std::env::temp_dir().join(format!("fastmeter-poster-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let poster = poster_path_for(&dir, "porsche-911.3840x2160.mp4");
+
+        let (w, h) = (64u32, 36u32);
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                bgra[idx] = 40;
+                bgra[idx + 1] = 120;
+                bgra[idx + 2] = 220;
+                bgra[idx + 3] = 255;
+            }
+        }
+        assert!(save_bgra_as_jpeg(&poster, w, h, &bgra, 88));
+        assert!(poster.is_file());
+
+        let (lw, lh, loaded) = load_poster_bgra(&poster).expect("load_poster_bgra failed");
+        assert_eq!((lw, lh), (w, h));
+        assert_eq!(loaded.len(), bgra.len());
+        // Check approximate color match after JPEG compression
+        let mid = (((h / 2) * w + (w / 2)) * 4) as usize;
+        assert!(loaded[mid + 2] > 180, "expected warm red channel, got {}", loaded[mid + 2]);
+        assert!(loaded[mid] < 80, "expected low blue channel, got {}", loaded[mid]);
+
+        remove_poster_cache(&dir, "porsche-911.3840x2160.mp4");
+        assert!(!poster.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     #[ignore = "requires GPU/DirectComposition display session"]
     fn d3d11_and_dcomp_render_smoke() {
         let hinst = unsafe { GetModuleHandleW(ptr::null()) };
@@ -2602,7 +3072,11 @@ mod tests {
             _pad0: 0.0,
             _pad1: 0.0,
         };
-        renderer.render_frame(&params, None, 0);
+        let captured = renderer
+            .render_frame_and_capture(&params, None, 0)
+            .expect("capture_backbuffer_bgra failed");
+        assert_eq!((captured.0, captured.1), (320, 200));
+        assert!(renderer.present_poster_bgra(captured.0, captured.1, &captured.2));
         renderer.render_frame(&params, Some(&rgba_surf), 0);
         renderer.render_frame(&params, Some(&nv12_surf), 0);
 
