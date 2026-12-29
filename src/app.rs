@@ -5,6 +5,7 @@ use crate::control_center::{
     render_control_center, CcAction, CcTab, CcViewModel, ControlCenterWindow, CC_CLASS, CC_HEIGHT,
     CC_WIDTH,
 };
+use crate::d2d::{load_windows_desktop_wallpaper_thumb, GlassBackdrop};
 use crate::devices::DeviceWatcher;
 use crate::grid::{
     compute_auto_arrange, compute_snap, query_monitor_rects_for_point, query_work_area_for_hwnd,
@@ -13,8 +14,20 @@ use crate::grid::{
 use crate::ini::{load_skins_from_dir, update_widget_keys_in_ini};
 use crate::media::{send_media_action, MediaAction, MediaWatcher};
 use crate::metrics::{evaluate_measures, MeasureSample, SnapshotContext, SystemSampler};
-use crate::renderer::{render_skin, RenderCache};
-use crate::skin::{ButtonAction, MeasureKind, MeterKind, PositionMode, SkinConfig};
+use crate::presets::{
+    apply_user_preset, delete_user_preset, load_user_presets, save_user_preset, UserPreset,
+};
+use crate::renderer::{render_skin_with_backdrop, RenderCache};
+use crate::skin::{ButtonAction, Color, MeasureKind, MeterKind, PositionMode, SkinConfig};
+use crate::studio::{json_escape, StudioCommand, StudioServer};
+use crate::styles::{
+    apply_custom_color_to_ini, apply_palette_to_ini, apply_widget_color_slot_to_ini,
+    build_look_skins, build_widget_variant_ini, extract_wallpaper_palette, is_builtin_shader,
+    pick_wallpaper_file, read_widget_colors_from_ini, render_color_wheel_thumb,
+    render_shader_thumb, render_widget_variant_preview, sample_color_wheel, StyleTag, ThumbCache,
+    ThumbImage, WallpaperPalette, WidgetCategory, WidgetSize, DESKTOP_LOOKS, FONT_CHOICES,
+    WIDGET_VARIANTS,
+};
 use crate::updater::{UpdateController, UpdateStatus};
 use crate::wallpaper::{list_wallpapers, WallpaperManager};
 use crate::win32::*;
@@ -23,6 +36,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use std::sync::Arc;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TASK_NAME: &str = "FastMeter";
@@ -35,12 +49,15 @@ const TIMER_POST_BOOT_REFRESH: usize = 2;
 const TIMER_MEDIA_NUDGE: usize = 3;
 const TIMER_AUTO_UPDATE_INIT: usize = 4;
 const TIMER_AUTO_UPDATE_PERIODIC: usize = 5;
+const TIMER_POST_BOOT_TRIM: usize = 6;
+const TIMER_STUDIO_IDLE_CHECK: usize = 7;
 
 const HOTKEY_PEEK: i32 = 1;
 const HOTKEY_TOGGLE_HIDE: i32 = 2;
 const HOTKEY_PEEK_ALT: i32 = 3;
 const HOTKEY_WP_PAUSE: i32 = 4;
 const HOTKEY_CONTROL_CENTER: i32 = 5;
+const HOTKEY_NEXT_PRESET: i32 = 6;
 
 // Menu command IDs
 const CMD_RELOAD: usize = 1001;
@@ -64,11 +81,13 @@ const CMD_CONTROL_CENTER: usize = 1026;
 const CMD_INSTALL_UPDATE: usize = 1027;
 const CMD_GRID_TOGGLE: usize = 1028;
 const CMD_AUTO_ALIGN: usize = 1029;
+const CMD_NEXT_PRESET: usize = 1030;
 const CMD_EXIT: usize = 1005;
 const CMD_WIDGET_CLICKTHROUGH: usize = 1006;
 const CMD_WIDGET_HIDE: usize = 1007;
 const CMD_SKIN_BASE: usize = 2000;
 const CMD_WP_ITEM_BASE: usize = 3000;
+const CMD_PRESET_BASE: usize = 4000;
 
 const RUN_REG_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE_NAME: &str = "FastMeter";
@@ -83,6 +102,8 @@ pub struct WidgetInstance {
     pub render_scale: f32,
     pub screen_x: i32,
     pub screen_y: i32,
+    pub drag_pending: bool,
+    pub drag_start_cursor: POINT,
     pub dragging: bool,
     pub drag_offset: POINT,
     pub hovered_meter: Option<usize>,
@@ -104,8 +125,23 @@ pub struct AppState {
     pub hinstance: HINSTANCE,
     pub skins_dir: PathBuf,
     pub wallpapers_dir: PathBuf,
+    pub presets_dir: PathBuf,
     pub all_skins: Vec<SkinConfig>,
     pub wallpaper_files: Vec<String>,
+    pub user_presets: Vec<UserPreset>,
+    pub thumb_cache: ThumbCache,
+    pub active_look: Option<String>,
+    pub active_user_preset: Option<String>,
+    pub widget_category: WidgetCategory,
+    pub widget_size: WidgetSize,
+    pub widget_tag: StyleTag,
+    pub active_variants: HashMap<String, String>,
+    pub widget_sizes: HashMap<String, WidgetSize>,
+    pub widget_previews: HashMap<String, Arc<ThumbImage>>,
+    pub color_wheel_thumb: Option<Arc<ThumbImage>>,
+    pub selected_widget_color: Color,
+    pub eyedropper_active: bool,
+    pub match_wallpaper_colors: bool,
     pub widgets: Vec<Box<WidgetInstance>>,
     pub sampler: SystemSampler,
     pub need_cpu: bool,
@@ -121,6 +157,11 @@ pub struct AppState {
     pub wp_override: Option<String>,
     pub wallpaper: Option<WallpaperManager>,
     pub control_center: Option<ControlCenterWindow>,
+    pub studio: Option<StudioServer>,
+    pub selected_widget_name: String,
+    pub studio_arrange_mode: bool,
+    pub global_scale: f32,
+    pub studio_revision: u64,
     pub updater: UpdateController,
     pub last_notified_update: Option<String>,
     pub cached_logon_task: bool,
@@ -131,6 +172,11 @@ pub struct AppState {
     pub peeking: bool,
     pub panel_visible: bool,
     pub last_shared_tick_ms: u64,
+    pub occlusion: crate::desktop_host::OcclusionState,
+    pub last_occlusion_check_ms: u64,
+    pub all_widgets_occluded: bool,
+    pub occluded_since_ms: u64,
+    pub trimmed_for_occlusion: bool,
     pub tray_hwnd: HWND,
     pub global_locked: bool,
     pub boot_start_qpc: i64,
@@ -138,6 +184,8 @@ pub struct AppState {
     pub boot_ms: f64,
     pub timings: BootTimings,
     pub render_cache: RenderCache,
+    pub glass_backdrop: Option<GlassBackdrop>,
+    pub glass_backdrop_key: String,
     pub widget_class_wide: Vec<u16>,
     pub tray_class_wide: Vec<u16>,
     pub cc_class_wide: Vec<u16>,
@@ -153,12 +201,32 @@ impl AppState {
         qpc_freq: i64,
     ) -> Self {
         let now_ms = unsafe { GetTickCount64() };
+        let presets_dir = skins_dir
+            .parent()
+            .unwrap_or(&skins_dir)
+            .join("presets");
+        let user_presets = load_user_presets(&presets_dir);
         Self {
             hinstance,
             skins_dir,
             wallpapers_dir,
+            presets_dir,
             all_skins: Vec::new(),
             wallpaper_files: Vec::new(),
+            user_presets,
+            thumb_cache: ThumbCache::new(),
+            active_look: None,
+            active_user_preset: None,
+            widget_category: WidgetCategory::Clock,
+            widget_size: WidgetSize::Medium,
+            widget_tag: StyleTag::All,
+            active_variants: HashMap::new(),
+            widget_sizes: HashMap::new(),
+            widget_previews: HashMap::new(),
+            color_wheel_thumb: None,
+            selected_widget_color: Color::from_rgba(125, 211, 252, 255),
+            eyedropper_active: false,
+            match_wallpaper_colors: false,
             widgets: Vec::new(),
             sampler: SystemSampler::new(0.0),
             need_cpu: false,
@@ -174,16 +242,26 @@ impl AppState {
             wp_override: None,
             wallpaper: None,
             control_center: None,
+            studio: None,
+            selected_widget_name: "Clock".to_string(),
+            studio_arrange_mode: false,
+            global_scale: 1.0,
+            studio_revision: 0,
             updater: UpdateController::new(),
             last_notified_update: None,
             cached_logon_task: false,
             cached_reg_autostart: false,
-            grid_snap_px: 12,
+            grid_snap_px: 24,
             grid_overlay: None,
             hotkey_failures: Vec::new(),
             peeking: false,
             panel_visible: true,
             last_shared_tick_ms: now_ms,
+            occlusion: crate::desktop_host::OcclusionState::default(),
+            last_occlusion_check_ms: 0,
+            all_widgets_occluded: false,
+            occluded_since_ms: 0,
+            trimmed_for_occlusion: false,
             tray_hwnd: 0,
             global_locked: false,
             boot_start_qpc,
@@ -191,6 +269,8 @@ impl AppState {
             boot_ms: 0.0,
             timings: BootTimings::default(),
             render_cache: RenderCache::default(),
+            glass_backdrop: None,
+            glass_backdrop_key: String::new(),
             widget_class_wide: to_wide(WIDGET_CLASS),
             tray_class_wide: to_wide(TRAY_CLASS),
             cc_class_wide: to_wide(CC_CLASS),
@@ -304,6 +384,12 @@ impl AppState {
                     0x4F,
                     "Ctrl+Alt+O (Control Center)",
                 ),
+                (
+                    HOTKEY_NEXT_PRESET,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    0x4E,
+                    "Ctrl+Alt+N (Next Preset)",
+                ),
             ];
             self.hotkey_failures.clear();
             for &(id, mods, vk, label) in HOTKEYS {
@@ -381,6 +467,7 @@ impl AppState {
             UnregisterHotKey(self.tray_hwnd, HOTKEY_PEEK_ALT);
             UnregisterHotKey(self.tray_hwnd, HOTKEY_WP_PAUSE);
             UnregisterHotKey(self.tray_hwnd, HOTKEY_CONTROL_CENTER);
+            UnregisterHotKey(self.tray_hwnd, HOTKEY_NEXT_PRESET);
         }
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as DWORD,
@@ -593,6 +680,8 @@ impl AppState {
                 render_scale,
                 screen_x: sx,
                 screen_y: sy,
+                drag_pending: false,
+                drag_start_cursor: POINT::default(),
                 dragging: false,
                 drag_offset: POINT::default(),
                 hovered_meter: None,
@@ -632,6 +721,10 @@ impl AppState {
             self.sampler.boot_ms = self.boot_ms;
         }
 
+        if !is_initial_boot {
+            self.refresh_glass_backdrop();
+        }
+
         // First immediate paint so widgets appear right away!
         let mut measure_ticks = 0i64;
         let mut render_ticks = 0i64;
@@ -647,7 +740,13 @@ impl AppState {
                 w.max_history,
             );
             let tm1 = qpc_now();
-            render_skin(
+            let wnd_rc = RECT {
+                left: w.screen_x,
+                top: w.screen_y,
+                right: w.screen_x + w.surface.width,
+                bottom: w.screen_y + w.surface.height,
+            };
+            render_skin_with_backdrop(
                 &mut w.surface,
                 &w.skin,
                 &w.samples,
@@ -656,6 +755,7 @@ impl AppState {
                 &self.audio_bands,
                 w.hovered_meter,
                 w.render_scale,
+                self.glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
                 &mut self.render_cache,
             );
             let tm2 = qpc_now();
@@ -710,6 +810,13 @@ impl AppState {
             ));
             self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
         }
+        self.refresh_glass_backdrop();
+        if self.widgets.iter().any(|w| {
+            let a = w.skin.background_color.alpha();
+            a > 0 && a <= 218
+        }) {
+            self.refresh_all_widgets_now();
+        }
         if self.tray_hwnd != 0 && (self.need_net || self.need_devices || self.need_media) {
             unsafe { SetTimer(self.tray_hwnd, TIMER_POST_BOOT_REFRESH, 180, ptr::null()) };
         }
@@ -718,6 +825,7 @@ impl AppState {
             unsafe {
                 SetTimer(self.tray_hwnd, TIMER_AUTO_UPDATE_INIT, 5500, ptr::null());
                 SetTimer(self.tray_hwnd, TIMER_AUTO_UPDATE_PERIODIC, 14_400_000, ptr::null());
+                SetTimer(self.tray_hwnd, TIMER_POST_BOOT_TRIM, 2500, ptr::null());
             }
         }
     }
@@ -779,6 +887,86 @@ impl AppState {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
     }
 
+    fn has_translucent_widgets(&self) -> bool {
+        self.widgets.iter().any(|w| {
+            let a = w.skin.background_color.alpha();
+            a > 0 && a <= 218
+        })
+    }
+
+    /// Release transient Studio / Control Center caches & trim unused OS working-set pages.
+    pub fn trim_memory_caches(&mut self) {
+        self.widget_previews.clear();
+        self.widget_previews.shrink_to_fit();
+        self.color_wheel_thumb = None;
+        let studio_active = self.studio.as_ref().is_some_and(|s| s.is_open());
+        if !studio_active && self.control_center.is_none() {
+            self.thumb_cache.clear();
+            if let Some(ref s) = self.studio {
+                s.clear_preview_caches();
+            }
+        }
+        let need_glass = self.has_translucent_widgets();
+        if !need_glass {
+            self.glass_backdrop = None;
+            self.glass_backdrop_key.clear();
+        }
+        self.render_cache.trim_caches(!need_glass);
+        trim_process_working_set();
+    }
+
+    /// Refresh the compact blurred wallpaper backdrop used for real Frosted Glass refraction.
+    pub fn refresh_glass_backdrop(&mut self) {
+        if !self.has_translucent_widgets() {
+            self.glass_backdrop = None;
+            self.glass_backdrop_key.clear();
+            self.render_cache.trim_caches(true);
+            return;
+        }
+        let (mon_rc, _) = query_monitor_rects_for_point(POINT { x: 0, y: 0 });
+        let wp_enabled = self.wallpaper.as_ref().is_some_and(|w| w.config.enabled);
+        if wp_enabled {
+            let active = self
+                .wallpaper
+                .as_ref()
+                .map(|w| w.config.active.clone())
+                .unwrap_or_default();
+            if active.to_ascii_lowercase().ends_with(".hlsl") {
+                let key = format!("shader:{active}");
+                if self.glass_backdrop_key != key {
+                    let raw = render_shader_thumb(&active, 160, 90);
+                    self.glass_backdrop = Some(GlassBackdrop::from_image(&key, &raw, mon_rc));
+                    self.glass_backdrop_key = key;
+                }
+                return;
+            }
+            if !active.is_empty() {
+                let key = format!("video:{active}");
+                if self.glass_backdrop_key == key {
+                    return;
+                }
+                if let Some(t) = self.thumb_cache.snapshot().get(&active) {
+                    self.glass_backdrop = Some(GlassBackdrop::from_image(&key, t, mon_rc));
+                    self.glass_backdrop_key = key;
+                    return;
+                }
+                self.thumb_cache.ensure_for_files(
+                    &self.wallpapers_dir,
+                    std::slice::from_ref(&active),
+                    self.tray_hwnd,
+                    WM_THUMB_READY,
+                );
+            }
+        }
+        let static_key = "win:static";
+        if self.glass_backdrop_key != static_key {
+            if let Some(raw) = load_windows_desktop_wallpaper_thumb(160, 90) {
+                self.glass_backdrop = Some(GlassBackdrop::from_image(static_key, &raw, mon_rc));
+                self.glass_backdrop_key = static_key.to_string();
+            }
+        }
+    }
+
     pub fn refresh_all_widgets_now(&mut self) {
         self.sampler.tick_shared(self.need_cpu, self.need_net);
         if let Some(ref dw) = self.device_watcher {
@@ -811,7 +999,13 @@ impl AppState {
                 &mut w.samples,
                 w.max_history,
             );
-            render_skin(
+            let wnd_rc = RECT {
+                left: w.screen_x,
+                top: w.screen_y,
+                right: w.screen_x + w.surface.width,
+                bottom: w.screen_y + w.surface.height,
+            };
+            render_skin_with_backdrop(
                 &mut w.surface,
                 &w.skin,
                 &w.samples,
@@ -820,6 +1014,7 @@ impl AppState {
                 &self.audio_bands,
                 w.hovered_meter,
                 w.render_scale,
+                self.glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
                 &mut self.render_cache,
             );
             w.surface.present(w.hwnd, w.screen_x, w.screen_y);
@@ -832,12 +1027,19 @@ impl AppState {
             sampler,
             audio_bands,
             render_cache,
+            glass_backdrop,
             ..
         } = self;
         let Some(w) = widgets.get_mut(widget_idx) else {
             return;
         };
-        render_skin(
+        let wnd_rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        render_skin_with_backdrop(
             &mut w.surface,
             &w.skin,
             &w.samples,
@@ -846,13 +1048,105 @@ impl AppState {
             audio_bands,
             w.hovered_meter,
             w.render_scale,
+            glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
             render_cache,
         );
         w.surface.present(w.hwnd, w.screen_x, w.screen_y);
     }
 
+    fn is_widget_visible(&self, w: &WidgetInstance) -> bool {
+        if !self.panel_visible {
+            return false;
+        }
+        if self.peeking || w.skin.position != PositionMode::Desktop {
+            return true;
+        }
+        if self.control_center.is_some() || self.studio.as_ref().is_some_and(|s| s.is_open()) {
+            return true;
+        }
+        let rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        !self.occlusion.is_rect_covered(rc)
+    }
+
+    fn sync_watcher_activity(&self, any_visible: bool, any_audio_visible: bool) {
+        if let Some(ref aw) = self.audio_watcher {
+            aw.set_active(self.panel_visible && self.need_audio && any_audio_visible);
+        }
+        if let Some(ref mw) = self.media_watcher {
+            mw.set_active(self.panel_visible && self.need_media && any_visible);
+        }
+        if let Some(ref dw) = self.device_watcher {
+            dw.set_active(self.panel_visible && self.need_devices && any_visible);
+        }
+    }
+
     pub fn tick_widget(&mut self, widget_idx: usize) {
         let now_ms = unsafe { GetTickCount64() };
+        if self.last_occlusion_check_ms == 0
+            || now_ms.saturating_sub(self.last_occlusion_check_ms) >= 450
+        {
+            self.occlusion = crate::desktop_host::query_occlusion_state();
+            self.last_occlusion_check_ms = now_ms;
+        }
+
+        let any_visible = self.widgets.iter().any(|w| self.is_widget_visible(w));
+        let any_audio_visible = self
+            .widgets
+            .iter()
+            .any(|w| w.has_audio_bands && self.is_widget_visible(w));
+        self.sync_watcher_activity(any_visible, any_audio_visible);
+
+        if !any_visible {
+            if !self.all_widgets_occluded {
+                self.all_widgets_occluded = true;
+                self.occluded_since_ms = now_ms;
+                self.trimmed_for_occlusion = false;
+            }
+            // Drop any 33 ms (30 FPS) audio visualizer timers down to 1 s idle while covered.
+            for w in &mut self.widgets {
+                let idle_ms = w.skin.update_ms.max(1000);
+                if w.active_timer_ms < idle_ms {
+                    w.active_timer_ms = idle_ms;
+                    unsafe { SetTimer(w.hwnd, TIMER_WIDGET_UPDATE, idle_ms, ptr::null()) };
+                }
+            }
+            if !self.trimmed_for_occlusion && now_ms.saturating_sub(self.occluded_since_ms) >= 2000
+            {
+                self.trimmed_for_occlusion = true;
+                self.trim_memory_caches();
+            }
+            return;
+        }
+
+        if self.all_widgets_occluded {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            self.refresh_all_widgets_now();
+            return;
+        }
+
+        // Keep uncovered widgets live even on a partially covered screen, while skipping
+        // wasted D2D repaints on individual widgets hidden behind another window.
+        let this_visible = self
+            .widgets
+            .get(widget_idx)
+            .is_some_and(|w| self.is_widget_visible(w));
+        if !this_visible {
+            if let Some(w) = self.widgets.get_mut(widget_idx) {
+                let idle_ms = w.skin.update_ms.max(1000);
+                if w.active_timer_ms < idle_ms {
+                    w.active_timer_ms = idle_ms;
+                    unsafe { SetTimer(w.hwnd, TIMER_WIDGET_UPDATE, idle_ms, ptr::null()) };
+                }
+            }
+            return;
+        }
+
         if now_ms.saturating_sub(self.last_shared_tick_ms) >= 200 {
             self.sampler.tick_shared(self.need_cpu, self.need_net);
             if let Some(ref dw) = self.device_watcher {
@@ -877,13 +1171,13 @@ impl AppState {
             }
             self.last_shared_tick_ms = now_ms;
         }
-        let panel_vis = self.panel_visible;
         let Self {
             widgets,
             sampler,
             audio_watcher,
             audio_bands,
             render_cache,
+            glass_backdrop,
             ..
         } = self;
         let Some(w) = widgets.get_mut(widget_idx) else {
@@ -891,7 +1185,6 @@ impl AppState {
         };
         if w.has_audio_bands {
             if let Some(aw) = audio_watcher.as_ref() {
-                aw.set_active(panel_vis);
                 *audio_bands = aw.snapshot();
             }
             let want_ms = if audio_bands.active || sampler.media.is_playing {
@@ -912,7 +1205,13 @@ impl AppState {
             &mut w.samples,
             w.max_history,
         );
-        render_skin(
+        let wnd_rc = RECT {
+            left: w.screen_x,
+            top: w.screen_y,
+            right: w.screen_x + w.surface.width,
+            bottom: w.screen_y + w.surface.height,
+        };
+        render_skin_with_backdrop(
             &mut w.surface,
             &w.skin,
             &w.samples,
@@ -921,6 +1220,7 @@ impl AppState {
             audio_bands,
             w.hovered_meter,
             w.render_scale,
+            glass_backdrop.as_ref().map(|b| (b, wnd_rc)),
             render_cache,
         );
         w.surface.present(w.hwnd, w.screen_x, w.screen_y);
@@ -966,6 +1266,15 @@ impl AppState {
                 );
             }
         }
+        if self.peeking {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            let any_audio = self.widgets.iter().any(|w| w.has_audio_bands);
+            self.sync_watcher_activity(true, any_audio);
+            self.refresh_all_widgets_now();
+        } else {
+            self.last_occlusion_check_ms = 0;
+        }
     }
 
     pub fn toggle_panel_visibility(&mut self) {
@@ -993,6 +1302,17 @@ impl AppState {
                     );
                 }
             }
+        }
+        if self.panel_visible {
+            self.all_widgets_occluded = false;
+            self.trimmed_for_occlusion = false;
+            self.last_occlusion_check_ms = 0;
+            let any_audio = self.widgets.iter().any(|w| w.has_audio_bands);
+            self.sync_watcher_activity(true, any_audio);
+            self.refresh_all_widgets_now();
+        } else {
+            self.sync_watcher_activity(false, false);
+            self.trim_memory_caches();
         }
     }
 
@@ -1040,7 +1360,6 @@ impl AppState {
     }
 
     pub fn show_tray_menu(&mut self) {
-        self.refresh_startup_cache();
         let mut pt = POINT::default();
         unsafe { GetCursorPos(&mut pt) };
         let menu = unsafe { CreatePopupMenu() };
@@ -1061,135 +1380,61 @@ impl AppState {
             menu,
             MF_STRING,
             CMD_CONTROL_CENTER,
-            "Open Control Center (Ctrl+Alt+O)",
+            "Open FastMeter Studio (Ctrl+Alt+O)",
         );
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let sub = unsafe { CreatePopupMenu() };
+            if sub != 0 {
+                for (i, p) in self.user_presets.iter().enumerate() {
+                    let checked = self.active_user_preset.as_deref() == Some(p.id.as_str());
+                    append_menu_item(
+                        sub,
+                        MF_STRING | if checked { MF_CHECKED } else { 0 },
+                        CMD_PRESET_BASE + i,
+                        &p.name,
+                    );
+                }
+                unsafe { AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null()) };
+                append_menu_item(sub, MF_STRING, CMD_NEXT_PRESET, "Next Preset (Ctrl+Alt+N)");
+                let label = to_wide("My Presets");
+                unsafe { AppendMenuW(menu, MF_POPUP, sub as usize, label.as_ptr()) };
+            }
+        }
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
         append_menu_item(
             menu,
             MF_STRING | if self.peeking { MF_CHECKED } else { 0 },
             CMD_PEEK,
-            "Peek Widgets Over Windows (Ctrl+Alt+W)",
+            "Peek Widgets (Ctrl+Alt+W)",
         );
         append_menu_item(
             menu,
             MF_STRING | if !self.panel_visible { MF_CHECKED } else { 0 },
             CMD_TOGGLE_HIDE,
-            "Hide All Widgets (Ctrl+Alt+H)",
+            "Hide Widgets (Ctrl+Alt+H)",
         );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_RELOAD, "Reload All Skins");
+        if let Some(ref wp) = self.wallpaper {
+            append_menu_item(
+                menu,
+                MF_STRING | if wp.user_paused { MF_CHECKED } else { 0 },
+                CMD_WP_PAUSE,
+                if wp.user_paused {
+                    "Resume Wallpaper (Ctrl+Alt+P)"
+                } else {
+                    "Pause Wallpaper (Ctrl+Alt+P)"
+                },
+            );
+        }
+        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
         append_menu_item(
             menu,
             MF_STRING | if self.global_locked { MF_CHECKED } else { 0 },
             CMD_LOCK_ALL,
-            "Lock All Widgets",
+            "Lock Positions",
         );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.grid_snap_px > 0 { MF_CHECKED } else { 0 },
-            CMD_GRID_TOGGLE,
-            &format!(
-                "Snap to Grid ({})",
-                match self.grid_snap_px {
-                    0 => "Off",
-                    20 => "20px",
-                    _ => "12px",
-                }
-            ),
-        );
-        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
-        append_menu_item(menu, MF_STRING, CMD_OPEN_SKINS, "Open Skins Folder");
-
-        // Live Wallpaper Submenu
-        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
-        let wp_menu = unsafe { CreatePopupMenu() };
-        if wp_menu != 0 {
-            if let Some(ref wp) = self.wallpaper {
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.enabled { MF_CHECKED } else { 0 },
-                    CMD_WP_TOGGLE,
-                    "Enable Live Wallpaper",
-                );
-                let pause_label = match wp.current_pause_reason() {
-                    crate::desktop_host::PauseReason::FullscreenApp => {
-                        "Pause Wallpaper (Auto-Paused: Fullscreen)"
-                    }
-                    crate::desktop_host::PauseReason::OnBattery => {
-                        "Pause Wallpaper (Auto-Paused: Battery)"
-                    }
-                    _ => "Pause Wallpaper (Ctrl+Alt+P)",
-                };
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.user_paused { MF_CHECKED } else { 0 },
-                    CMD_WP_PAUSE,
-                    pause_label,
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.pause_on_fullscreen { MF_CHECKED } else { 0 },
-                    CMD_WP_FULLSCREEN,
-                    "Auto-Pause on Fullscreen / Maximized",
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.throttle_on_battery { MF_CHECKED } else { 0 },
-                    CMD_WP_BATTERY_THROTTLE,
-                    "Throttle FPS on Battery (24 FPS)",
-                );
-                append_menu_item(
-                    wp_menu,
-                    MF_STRING | if wp.config.pause_on_battery { MF_CHECKED } else { 0 },
-                    CMD_WP_BATTERY_PAUSE,
-                    "Auto-Pause on Battery",
-                );
-                append_menu_item(wp_menu, MF_STRING, CMD_WP_OPEN_DIR, "Open Wallpapers Folder");
-                if !self.wallpaper_files.is_empty() {
-                    unsafe { AppendMenuW(wp_menu, MF_SEPARATOR, 0, ptr::null()) };
-                    for (idx, fname) in self.wallpaper_files.iter().enumerate() {
-                        let active = wp.config.enabled
-                            && wp.config.active.eq_ignore_ascii_case(fname);
-                        append_menu_item(
-                            wp_menu,
-                            MF_STRING | if active { MF_CHECKED } else { 0 },
-                            CMD_WP_ITEM_BASE + idx,
-                            fname,
-                        );
-                    }
-                }
-            }
-            let title = to_wide("Live Wallpaper");
-            unsafe { AppendMenuW(menu, MF_POPUP, wp_menu as usize, title.as_ptr()) };
-        }
-
-        append_menu_item(
-            menu,
-            MF_STRING | if self.cached_reg_autostart { MF_CHECKED } else { 0 },
-            CMD_AUTOSTART,
-            "Start with Windows (Registry)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.cached_logon_task { MF_CHECKED } else { 0 },
-            CMD_LOGON_TASK,
-            "Instant Boot at Logon (Task Scheduler)",
-        );
-
-        if !self.all_skins.is_empty() {
-            unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-            for (idx, skin) in self.all_skins.iter().enumerate() {
-                let flags = MF_STRING | if skin.enabled { MF_CHECKED } else { 0 };
-                append_menu_item(menu, flags, CMD_SKIN_BASE + idx, &skin.name);
-            }
-        }
-
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        let stats = format!(
-            "Boot: {:.1} ms | Exit FastMeter",
-            self.boot_ms
-        );
-        append_menu_item(menu, MF_STRING, CMD_EXIT, &stats);
+        append_menu_item(menu, MF_STRING, CMD_EXIT, "Exit FastMeter");
 
         unsafe { SetForegroundWindow(self.tray_hwnd) };
         let cmd = unsafe {
@@ -1212,9 +1457,11 @@ impl AppState {
     }
 
     pub fn show_widget_menu(&mut self, widget_idx: usize) {
-        let Some((skin_name, click_through, scale, hwnd)) = self.widgets.get(widget_idx).map(|w| {
-            (w.skin.name.clone(), w.skin.click_through, w.skin.scale, w.hwnd)
-        }) else {
+        let Some((skin_name, hwnd)) = self
+            .widgets
+            .get(widget_idx)
+            .map(|w| (w.skin.name.clone(), w.hwnd))
+        else {
             return;
         };
         let mut pt = POINT::default();
@@ -1224,96 +1471,46 @@ impl AppState {
             return;
         }
 
-        if let UpdateStatus::Available(m) = self.updater.snapshot() {
-            append_menu_item(
-                menu,
-                MF_STRING | MF_CHECKED,
-                CMD_INSTALL_UPDATE,
-                &format!("Install Update (v{})", m.version),
-            );
-            unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        }
         append_menu_item(
             menu,
             MF_STRING,
             CMD_CONTROL_CENTER,
-            "Open Control Center (Ctrl+Alt+O)",
+            "Open FastMeter Studio (Ctrl+Alt+O)",
         );
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let sub = unsafe { CreatePopupMenu() };
+            if sub != 0 {
+                for (i, p) in self.user_presets.iter().enumerate() {
+                    let checked = self.active_user_preset.as_deref() == Some(p.id.as_str());
+                    append_menu_item(
+                        sub,
+                        MF_STRING | if checked { MF_CHECKED } else { 0 },
+                        CMD_PRESET_BASE + i,
+                        &p.name,
+                    );
+                }
+                unsafe { AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null()) };
+                append_menu_item(sub, MF_STRING, CMD_NEXT_PRESET, "Next Preset (Ctrl+Alt+N)");
+                let label = to_wide("My Presets");
+                unsafe { AppendMenuW(menu, MF_POPUP, sub as usize, label.as_ptr()) };
+            }
+        }
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(
-            menu,
-            MF_STRING | if self.peeking { MF_CHECKED } else { 0 },
-            CMD_PEEK,
-            "Peek Widgets Over Windows (Ctrl+Alt+W)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if !self.panel_visible { MF_CHECKED } else { 0 },
-            CMD_TOGGLE_HIDE,
-            "Hide All Widgets (Ctrl+Alt+H)",
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_RELOAD, "Reload All Skins");
+        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
         append_menu_item(
             menu,
             MF_STRING | if self.global_locked { MF_CHECKED } else { 0 },
             CMD_LOCK_ALL,
-            "Lock All Widgets",
+            "Lock Positions",
         );
-        append_menu_item(
-            menu,
-            MF_STRING | if self.grid_snap_px > 0 { MF_CHECKED } else { 0 },
-            CMD_GRID_TOGGLE,
-            &format!(
-                "Snap to Grid ({})",
-                match self.grid_snap_px {
-                    0 => "Off",
-                    20 => "20px",
-                    _ => "12px",
-                }
-            ),
-        );
-        append_menu_item(menu, MF_STRING, CMD_AUTO_ALIGN, "Auto-Align Widgets");
-        append_menu_item(
-            menu,
-            MF_STRING | if click_through { MF_CHECKED } else { 0 },
-            CMD_WIDGET_CLICKTHROUGH,
-            &format!("Click-Through ({skin_name})"),
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 0.85).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_85,
-            "Size: Compact (85%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.0).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_100,
-            "Size: Default (100%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.15).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_115,
-            "Size: Large (115%)",
-        );
-        append_menu_item(
-            menu,
-            MF_STRING | if (scale - 1.30).abs() < 0.05 { MF_CHECKED } else { 0 },
-            CMD_SCALE_130,
-            "Size: XL (130%)",
-        );
-        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
         append_menu_item(
             menu,
             MF_STRING,
             CMD_WIDGET_HIDE,
-            &format!("Disable {skin_name}"),
+            &format!("Hide {skin_name}"),
         );
         unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-        append_menu_item(menu, MF_STRING, CMD_OPEN_SKINS, "Open Skins Folder");
         append_menu_item(menu, MF_STRING, CMD_EXIT, "Exit FastMeter");
 
         unsafe { SetForegroundWindow(hwnd) };
@@ -1357,6 +1554,11 @@ impl AppState {
                 return;
             }
             CMD_CONTROL_CENTER => {
+                if let Some(idx) = widget_idx {
+                    if let Some(w) = self.widgets.get(idx) {
+                        self.selected_widget_name = w.skin.name.clone();
+                    }
+                }
                 self.open_control_center();
                 return;
             }
@@ -1417,6 +1619,15 @@ impl AppState {
                 }
             }
             CMD_WP_OPEN_DIR => open_folder_in_explorer(&self.wallpapers_dir),
+            CMD_NEXT_PRESET => {
+                self.cycle_next_preset();
+                self.sync_studio_state();
+            }
+            c if c >= CMD_PRESET_BASE && c < CMD_PRESET_BASE + self.user_presets.len() => {
+                let id = self.user_presets[c - CMD_PRESET_BASE].id.clone();
+                self.apply_saved_preset(&id);
+                self.sync_studio_state();
+            }
             c if c >= CMD_WP_ITEM_BASE && c < CMD_WP_ITEM_BASE + self.wallpaper_files.len() => {
                 let name = self.wallpaper_files[c - CMD_WP_ITEM_BASE].clone();
                 if let Some(ref mut wp) = self.wallpaper {
@@ -1487,6 +1698,32 @@ impl AppState {
     pub fn open_control_center(&mut self) {
         self.refresh_startup_cache();
         self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+
+        // Prefer the on-demand Edge App Mode FastMeter Studio UI (0 MB RAM when closed).
+        // Widget thumbnails are rendered lazily on demand by StudioServer — zero upfront RAM spike!
+        if self.studio.is_none() {
+            self.studio = StudioServer::start(self.tray_hwnd);
+        }
+        if self.studio.is_some() {
+            self.thumb_cache.ensure_for_files(
+                &self.wallpapers_dir,
+                &self.wallpaper_files,
+                self.tray_hwnd,
+                WM_THUMB_READY,
+            );
+            self.sync_studio_state();
+            if let Some(ref studio) = self.studio {
+                if studio.launch_edge_app() {
+                    if self.tray_hwnd != 0 {
+                        unsafe {
+                            SetTimer(self.tray_hwnd, TIMER_STUDIO_IDLE_CHECK, 10_000, ptr::null());
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
         if let Some(ref cc) = self.control_center {
             let hwnd = cc.hwnd;
             self.repaint_control_center();
@@ -1557,7 +1794,7 @@ impl AppState {
             dpi_scale,
             screen_x: sx,
             screen_y: sy,
-            tab: CcTab::Wallpapers,
+            tab: CcTab::Looks,
             scroll_y: 0.0,
             max_scroll: 0.0,
             hovered_idx: None,
@@ -1566,8 +1803,15 @@ impl AppState {
             drag_offset: POINT::default(),
             tracking_leave: false,
             clip_y: None,
+            color_wheel_rect: None,
         });
 
+        self.thumb_cache.ensure_for_files(
+            &self.wallpapers_dir,
+            &self.wallpaper_files,
+            hwnd,
+            WM_THUMB_READY,
+        );
         self.repaint_control_center();
         unsafe {
             SetWindowPos(hwnd, HWND_TOPMOST, sx, sy, phys_w, phys_h, SWP_SHOWWINDOW);
@@ -1577,18 +1821,607 @@ impl AppState {
         }
     }
 
+    /// Push the latest FastMeter state snapshot & thumbnails into the loopback Studio server.
+    pub fn sync_studio_state(&mut self) {
+        let Some(ref studio) = self.studio else {
+            return;
+        };
+        let wp_thumbs = self.thumb_cache.snapshot();
+        studio.sync_wp_thumbs(&wp_thumbs);
+
+        self.studio_revision = self.studio_revision.wrapping_add(1);
+        let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
+
+        let mut j = String::with_capacity(8192);
+        j.push_str(&format!(
+            "{{\"revision\":{},\"selected_widget\":{},\"widgets\":[",
+            self.studio_revision,
+            json_escape(&self.selected_widget_name)
+        ));
+        for (i, skin) in self.all_skins.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let raw = crate::ini::read_text_with_bom(&skin.path).unwrap_or_default();
+            let c = read_widget_colors_from_ini(&raw);
+            let act_var = self
+                .active_variants
+                .get(&skin.name)
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            let act_sz = self
+                .widget_sizes
+                .get(&skin.name)
+                .copied()
+                .unwrap_or(WidgetSize::Medium);
+            j.push_str(&format!(
+                "{{\"name\":{},\"enabled\":{},\"click_through\":{},\"scale\":{:.2},\"size\":{},\"active_variant\":{},\"colors\":{{\"primary\":[{},{},{},{}],\"secondary\":[{},{},{},{}],\"accent\":[{},{},{},{}],\"background\":[{},{},{},{}],\"border\":[{},{},{},{}],\"corner_radius\":{:.1},\"font_face\":{}}}}}",
+                json_escape(&skin.name),
+                skin.enabled,
+                skin.click_through,
+                skin.scale,
+                json_escape(act_sz.label()),
+                json_escape(act_var),
+                c.primary[0], c.primary[1], c.primary[2], c.primary[3],
+                c.secondary[0], c.secondary[1], c.secondary[2], c.secondary[3],
+                c.accent[0], c.accent[1], c.accent[2], c.accent[3],
+                c.background[0], c.background[1], c.background[2], c.background[3],
+                c.border[0], c.border[1], c.border[2], c.border[3],
+                c.corner_radius,
+                json_escape(&c.font_face),
+            ));
+        }
+        j.push_str("],\"variants\":[");
+        for (i, v) in WIDGET_VARIANTS.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let cat = v.category.skin_name().unwrap_or("Clock");
+            j.push_str(&format!(
+                "{{\"id\":{},\"category\":{},\"tag\":{},\"name\":{},\"subtitle\":{}}}",
+                json_escape(v.id),
+                json_escape(cat),
+                json_escape(v.tag.label()),
+                json_escape(v.name),
+                json_escape(v.subtitle),
+            ));
+        }
+        j.push_str("],\"looks\":[");
+        for (i, l) in DESKTOP_LOOKS.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let av = l.preview_a.argb();
+            let bv = l.preview_b.argb();
+            let pa = format!("rgb({},{},{})", (av >> 16) & 0xFF, (av >> 8) & 0xFF, av & 0xFF);
+            let pb = format!("rgb({},{},{})", (bv >> 16) & 0xFF, (bv >> 8) & 0xFF, bv & 0xFF);
+            j.push_str(&format!(
+                "{{\"id\":{},\"name\":{},\"tagline\":{},\"font_face\":{},\"preview_a\":{},\"preview_b\":{}}}",
+                json_escape(l.id),
+                json_escape(l.name),
+                json_escape(l.tagline),
+                json_escape(l.font_face),
+                json_escape(&pa),
+                json_escape(&pb),
+            ));
+        }
+        self.user_presets = load_user_presets(&self.presets_dir);
+        j.push_str("],\"user_presets\":[");
+        for (i, p) in self.user_presets.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            j.push_str(&format!(
+                "{{\"id\":{},\"name\":{},\"wallpaper\":{},\"wallpaper_enabled\":{},\"font_face\":{},\"accent_hex\":{},\"global_scale\":{:.2},\"widget_summary\":{}}}",
+                json_escape(&p.id),
+                json_escape(&p.name),
+                json_escape(&p.wallpaper),
+                p.wallpaper_enabled,
+                json_escape(&p.font_face),
+                json_escape(&p.accent_hex),
+                p.global_scale,
+                json_escape(&p.widget_summary),
+            ));
+        }
+        j.push_str("],\"fonts\":[");
+        for (i, (face, short)) in FONT_CHOICES.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            j.push_str(&format!(
+                "{{\"face\":{},\"short\":{}}}",
+                json_escape(face),
+                json_escape(short),
+            ));
+        }
+        let wp_enabled = self.wallpaper.as_ref().is_some_and(|w| w.config.enabled);
+        let wp_active = self
+            .wallpaper
+            .as_ref()
+            .map(|w| w.config.active.as_str())
+            .unwrap_or("");
+        let wp_paused = self.wallpaper.as_ref().is_some_and(|w| w.user_paused);
+        let wp_full = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.pause_on_fullscreen);
+        let wp_bat_th = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.throttle_on_battery);
+        let wp_bat_pa = self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|w| w.config.pause_on_battery);
+        let wp_status = if !wp_enabled {
+            "Disabled"
+        } else if wp_paused {
+            "Paused"
+        } else {
+            "Running Smooth"
+        };
+        j.push_str(&format!(
+            "],\"wallpapers\":{{\"enabled\":{},\"active\":{},\"paused\":{},\"status_text\":{},\"pause_on_fullscreen\":{},\"throttle_on_battery\":{},\"pause_on_battery\":{},\"files\":[",
+            wp_enabled,
+            json_escape(wp_active),
+            wp_paused,
+            json_escape(wp_status),
+            wp_full,
+            wp_bat_th,
+            wp_bat_pa,
+        ));
+        for (i, f) in self.wallpaper_files.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let is_shader = f.to_ascii_lowercase().ends_with(".hlsl");
+            let is_builtin = is_builtin_shader(f);
+            j.push_str(&format!(
+                "{{\"name\":{},\"is_shader\":{},\"is_builtin\":{}}}",
+                json_escape(f),
+                is_shader,
+                is_builtin,
+            ));
+        }
+        let active_font = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.font_face.as_deref())
+            .unwrap_or("Plus Jakarta Sans");
+        let active_accent_hex = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.accent_color)
+            .map(|c| {
+                let v = c.argb();
+                format!("#{:02X}{:02X}{:02X}", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+            })
+            .unwrap_or_else(|| "#38BDF8".to_string());
+        let active_radius = self
+            .all_skins
+            .iter()
+            .find(|s| s.enabled && s.background_color.alpha() > 0)
+            .map(|s| s.corner_radius)
+            .unwrap_or(14.0);
+        j.push_str(&format!(
+            "]}},\"system\":{{\"boot_ms\":{:.1},\"app_mem_mb\":{:.1},\"logon_task\":{},\"reg_startup\":{},\"grid_snap_on\":{},\"locked\":{},\"arrange_mode\":{},\"global_scale\":{:.2},\"active_look\":{},\"active_user_preset\":{},\"active_font\":{},\"active_accent\":{},\"active_radius\":{:.0}}}}}",
+            self.boot_ms,
+            app_mem_mb,
+            self.cached_logon_task,
+            self.cached_reg_autostart,
+            self.grid_snap_px > 0,
+            self.global_locked,
+            self.studio_arrange_mode,
+            self.global_scale,
+            json_escape(self.active_look.as_deref().unwrap_or("")),
+            json_escape(self.active_user_preset.as_deref().unwrap_or("")),
+            json_escape(active_font),
+            json_escape(&active_accent_hex),
+            active_radius,
+        ));
+        studio.update_state_json(j);
+    }
+
+    /// Execute any pending commands sent from the loopback FastMeter Studio UI.
+    pub fn process_studio_commands(&mut self) {
+        let cmds = match self.studio {
+            Some(ref s) => s.drain_commands(),
+            None => return,
+        };
+        if cmds.is_empty() {
+            return;
+        }
+        for cmd in cmds {
+            match cmd {
+                StudioCommand::SelectWidget(name) => {
+                    self.selected_widget_name = name;
+                }
+                StudioCommand::ApplyVariant { variant_id, size } => {
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
+                        if let Some(sn) = v.category.skin_name() {
+                            self.selected_widget_name = sn.to_string();
+                            self.widget_sizes.insert(sn.to_string(), size);
+                        }
+                        self.widget_size = size;
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                    }
+                }
+                StudioCommand::SetWidgetSize { name, size } => {
+                    self.selected_widget_name = name.clone();
+                    self.widget_sizes.insert(name.clone(), size);
+                    self.widget_size = size;
+                    // Rebuild the widget using its active style (or Glass default for that category)
+                    let variant_id = self
+                        .active_variants
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}-glass", name.to_ascii_lowercase()));
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                    }
+                }
+                StudioCommand::SetWidgetEnabled { name, enabled } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Enabled", if enabled { "1" } else { "0" }.to_string())],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetClickThrough {
+                    name,
+                    click_through,
+                } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[(
+                                "ClickThrough",
+                                if click_through { "1" } else { "0" }.to_string(),
+                            )],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetScale { name, scale } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Scale", format!("{:.2}", scale.clamp(0.5, 2.0)))],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetGlobalScale(scale) => {
+                    let clamped = scale.clamp(0.75, 1.75);
+                    self.global_scale = clamped;
+                    let scale_str = format!("{clamped:.2}");
+                    for skin in &self.all_skins {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("Scale", scale_str.clone())],
+                        );
+                    }
+                    self.reload_skins(false);
+                }
+                StudioCommand::SetWidgetFont { name, font } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(&skin.path, &[("FontFace", font)]);
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetCornerRadius { name, radius } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        let _ = update_widget_keys_in_ini(
+                            &skin.path,
+                            &[("CornerRadius", format!("{:.0}", radius.clamp(0.0, 48.0)))],
+                        );
+                        self.reload_skins(false);
+                    }
+                }
+                StudioCommand::SetWidgetColor { name, slot, rgba } => {
+                    if let Some(skin) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    {
+                        if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                            let updated = apply_widget_color_slot_to_ini(&raw, slot, rgba);
+                            let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                            self.reload_skins(false);
+                        }
+                    }
+                }
+                StudioCommand::MatchWallpaperForWidget { name } => {
+                    if let Some(pal) = self.current_wallpaper_palette() {
+                        if let Some(skin) = self
+                            .all_skins
+                            .iter()
+                            .find(|s| s.name.eq_ignore_ascii_case(&name))
+                        {
+                            if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                                let updated = apply_palette_to_ini(&raw, &pal);
+                                let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                                self.reload_skins(false);
+                            }
+                        }
+                    }
+                }
+                StudioCommand::MatchWallpaperAll => {
+                    self.apply_wallpaper_palette_to_all_skins();
+                }
+                StudioCommand::ApplyLook { look_id } => {
+                    if let Some(idx) = DESKTOP_LOOKS.iter().position(|l| l.id == look_id) {
+                        self.handle_cc_action(CcAction::ApplyLook(idx));
+                    }
+                }
+                StudioCommand::SaveUserPreset {
+                    name,
+                    wallpaper,
+                    wallpaper_enabled,
+                    match_wallpaper,
+                    overwrite_id,
+                } => {
+                    let wp_name = if wallpaper.is_empty() {
+                        self.wallpaper
+                            .as_ref()
+                            .map(|w| w.config.active.clone())
+                            .unwrap_or_default()
+                    } else {
+                        wallpaper
+                    };
+                    let pal = if match_wallpaper && !wp_name.is_empty() {
+                        self.palette_for_wallpaper(&wp_name)
+                    } else {
+                        None
+                    };
+                    if let Ok(saved) = save_user_preset(
+                        &self.presets_dir,
+                        &self.all_skins,
+                        &name,
+                        &wp_name,
+                        wallpaper_enabled,
+                        self.global_scale,
+                        pal.as_ref(),
+                        overwrite_id.as_deref(),
+                    ) {
+                        self.user_presets = load_user_presets(&self.presets_dir);
+                        self.active_user_preset = Some(saved.id.clone());
+                        self.active_look = None;
+                        if !saved.wallpaper.is_empty() {
+                            self.thumb_cache.ensure_for_files(
+                                &self.wallpapers_dir,
+                                std::slice::from_ref(&saved.wallpaper),
+                                self.tray_hwnd,
+                                WM_THUMB_READY,
+                            );
+                        }
+                    }
+                }
+                StudioCommand::ApplyUserPreset { id } => {
+                    self.apply_saved_preset(&id);
+                }
+                StudioCommand::DeleteUserPreset { id } => {
+                    if delete_user_preset(&self.presets_dir, &id).is_ok() {
+                        if self.active_user_preset.as_deref() == Some(id.as_str()) {
+                            self.active_user_preset = None;
+                        }
+                        self.user_presets = load_user_presets(&self.presets_dir);
+                    }
+                }
+                StudioCommand::CycleUserPreset => {
+                    self.cycle_next_preset();
+                }
+                StudioCommand::ApplyGlobalFont { font } => {
+                    self.handle_cc_action(CcAction::ApplyFont(font));
+                }
+                StudioCommand::SelectWallpaper { name } => {
+                    self.handle_cc_action(CcAction::SelectWallpaper(name));
+                }
+                StudioCommand::AddWallpaper => {
+                    self.handle_cc_action(CcAction::AddWallpaperFile);
+                    self.thumb_cache.ensure_for_files(
+                        &self.wallpapers_dir,
+                        &self.wallpaper_files,
+                        self.tray_hwnd,
+                        WM_THUMB_READY,
+                    );
+                }
+                StudioCommand::DeleteWallpaper { name } => {
+                    if !name.is_empty() && !is_builtin_shader(&name) {
+                        if let Some(ref mut wp) = self.wallpaper {
+                            if wp.config.active.eq_ignore_ascii_case(&name) {
+                                let fallback = self
+                                    .wallpaper_files
+                                    .iter()
+                                    .find(|f| !f.eq_ignore_ascii_case(&name))
+                                    .cloned()
+                                    .unwrap_or_else(|| "SilkMesh.hlsl".to_string());
+                                wp.set_active(&fallback);
+                            }
+                        }
+                        let _ = std::fs::remove_file(self.wallpapers_dir.join(&name));
+                        crate::wallpaper::remove_poster_cache(&self.wallpapers_dir, &name);
+                        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    }
+                }
+                StudioCommand::ToggleWpEnabled => self.handle_cc_action(CcAction::ToggleWpEnabled),
+                StudioCommand::ToggleWpPause => self.handle_cc_action(CcAction::ToggleWpPause),
+                StudioCommand::ToggleWpFullscreen => {
+                    self.handle_cc_action(CcAction::ToggleWpFullscreen)
+                }
+                StudioCommand::ToggleWpBatteryThrottle => {
+                    self.handle_cc_action(CcAction::ToggleWpBatteryThrottle)
+                }
+                StudioCommand::ToggleWpBatteryPause => {
+                    self.handle_cc_action(CcAction::ToggleWpBatteryPause)
+                }
+                StudioCommand::OpenWallpapersDir => open_folder_in_explorer(&self.wallpapers_dir),
+                StudioCommand::OpenSkinsDir => open_folder_in_explorer(&self.skins_dir),
+                StudioCommand::AutoAlignWidgets => self.auto_align_widgets(),
+                StudioCommand::ToggleGridSnap => self.cycle_grid_snap(),
+                StudioCommand::SetArrangeMode(en) => {
+                    self.studio_arrange_mode = en;
+                }
+                StudioCommand::ToggleLockAll => {
+                    self.global_locked = !self.global_locked;
+                }
+                StudioCommand::ToggleLogonTask => self.handle_cc_action(CcAction::ToggleLogonTask),
+                StudioCommand::ToggleRegistryStartup => {
+                    self.handle_cc_action(CcAction::ToggleRegistryStartup)
+                }
+                StudioCommand::CheckUpdates => self.handle_cc_action(CcAction::CheckUpdates),
+                StudioCommand::InstallUpdate => self.handle_cc_action(CcAction::InstallUpdate),
+                StudioCommand::StudioClosed => {
+                    self.studio_arrange_mode = false;
+                    if let Some(ref s) = self.studio {
+                        s.set_open(false);
+                    }
+                    if self.tray_hwnd != 0 {
+                        unsafe { KillTimer(self.tray_hwnd, TIMER_STUDIO_IDLE_CHECK) };
+                    }
+                    self.trim_memory_caches();
+                }
+            }
+        }
+        self.sync_studio_state();
+    }
+
     pub fn close_control_center(&mut self) {
+        self.eyedropper_active = false;
         if let Some(cc) = self.control_center.take() {
             unsafe {
+                ReleaseCapture();
                 SetWindowLongPtrW(cc.hwnd, GWLP_USERDATA, 0);
                 DestroyWindow(cc.hwnd);
             }
         }
+        self.trim_memory_caches();
+    }
+
+    fn palette_for_wallpaper(&self, name: &str) -> Option<WallpaperPalette> {
+        let thumbs = self.thumb_cache.snapshot();
+        if let Some(t) = thumbs.get(name) {
+            return Some(extract_wallpaper_palette(t));
+        }
+        if name.to_ascii_lowercase().ends_with(".hlsl") {
+            let t = render_shader_thumb(name, 96, 60);
+            return Some(extract_wallpaper_palette(&t));
+        }
+        None
+    }
+
+    fn current_wallpaper_palette(&self) -> Option<WallpaperPalette> {
+        let active = self.wallpaper.as_ref().map(|w| w.config.active.as_str())?;
+        self.palette_for_wallpaper(active)
+    }
+
+    pub fn apply_saved_preset(&mut self, id: &str) {
+        let Ok(preset) = apply_user_preset(&self.presets_dir, id, &self.skins_dir) else {
+            return;
+        };
+        self.global_scale = preset.global_scale;
+        self.active_user_preset = Some(preset.id.clone());
+        self.active_look = None;
+        if let Some(ref mut wp) = self.wallpaper {
+            if !preset.wallpaper.is_empty() {
+                wp.config.active = preset.wallpaper.clone();
+            }
+            wp.config.enabled = preset.wallpaper_enabled;
+            wp.sync_config();
+        }
+        self.reload_skins(false);
+        self.trim_memory_caches();
+    }
+
+    pub fn cycle_next_preset(&mut self) {
+        self.user_presets = load_user_presets(&self.presets_dir);
+        if !self.user_presets.is_empty() {
+            let cur_idx = self
+                .active_user_preset
+                .as_deref()
+                .and_then(|cur| self.user_presets.iter().position(|p| p.id == cur));
+            let next_idx = match cur_idx {
+                Some(i) => (i + 1) % self.user_presets.len(),
+                None => 0,
+            };
+            let next_id = self.user_presets[next_idx].id.clone();
+            self.apply_saved_preset(&next_id);
+            return;
+        }
+        let cur_look = self
+            .active_look
+            .as_deref()
+            .and_then(|cur| DESKTOP_LOOKS.iter().position(|l| l.id == cur));
+        let next_look = match cur_look {
+            Some(i) => (i + 1) % DESKTOP_LOOKS.len(),
+            None => 0,
+        };
+        self.handle_cc_action(CcAction::ApplyLook(next_look));
+    }
+
+    fn apply_wallpaper_palette_to_all_skins(&mut self) {
+        let Some(pal) = self.current_wallpaper_palette() else {
+            return;
+        };
+        for skin in &self.all_skins {
+            if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                let updated = apply_palette_to_ini(&raw, &pal);
+                let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+            }
+        }
+        self.reload_skins(false);
     }
 
     pub fn repaint_control_center(&mut self) {
         if self.control_center.is_none() {
             return;
+        }
+        let need_previews = self
+            .control_center
+            .as_ref()
+            .is_some_and(|c| c.tab == CcTab::Widgets)
+            && self.widget_previews.is_empty();
+        if need_previews {
+            let pal = if self.match_wallpaper_colors {
+                self.current_wallpaper_palette()
+            } else {
+                None
+            };
+            for v in WIDGET_VARIANTS {
+                if let Some(img) = render_widget_variant_preview(
+                    v,
+                    self.widget_size,
+                    pal.as_ref(),
+                    &mut self.render_cache,
+                ) {
+                    self.widget_previews.insert(v.id.to_string(), img);
+                }
+            }
+        }
+        if self.color_wheel_thumb.is_none() {
+            self.color_wheel_thumb = Some(Arc::new(render_color_wheel_thumb(136)));
         }
         let app_mem_mb = SnapshotContext::capture().get_app_mem_mb();
         let update_status = self.updater.snapshot();
@@ -1604,6 +2437,12 @@ impl AppState {
             .map(|w| w.current_pause_reason())
             .unwrap_or(crate::desktop_host::PauseReason::None);
         let wp_error = self.wallpaper.as_ref().and_then(|w| w.last_error());
+        let wp_thumbs = self.thumb_cache.snapshot();
+        let active_font = self
+            .all_skins
+            .iter()
+            .find_map(|s| s.font_face.as_deref())
+            .unwrap_or("Segoe UI");
 
         let vm = CcViewModel {
             tab: cc.tab,
@@ -1621,6 +2460,18 @@ impl AppState {
             wp_pause_reason,
             wp_error: wp_error.as_deref(),
             wp_files: &self.wallpaper_files,
+            wp_thumbs: &wp_thumbs,
+            active_look: self.active_look.as_deref(),
+            active_font,
+            widget_category: self.widget_category,
+            widget_size: self.widget_size,
+            widget_tag: self.widget_tag,
+            active_variants: &self.active_variants,
+            widget_previews: &self.widget_previews,
+            color_wheel: self.color_wheel_thumb.as_ref(),
+            selected_widget_color: self.selected_widget_color,
+            eyedropper_active: self.eyedropper_active,
+            match_wallpaper_colors: self.match_wallpaper_colors,
             logon_task_enabled: self.cached_logon_task,
             reg_startup_enabled: self.cached_reg_autostart,
             hotkey_failures: &self.hotkey_failures,
@@ -1638,11 +2489,81 @@ impl AppState {
             CcAction::SwitchTab(tab) => {
                 if matches!(tab, CcTab::Wallpapers) {
                     self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    if let Some(ref cc) = self.control_center {
+                        self.thumb_cache.ensure_for_files(
+                            &self.wallpapers_dir,
+                            &self.wallpaper_files,
+                            cc.hwnd,
+                            WM_THUMB_READY,
+                        );
+                    }
                 }
                 if let Some(ref mut cc) = self.control_center {
                     cc.tab = tab;
                     cc.scroll_y = 0.0;
                     cc.hovered_idx = None;
+                }
+            }
+            CcAction::ApplyLook(idx) => {
+                if let Some(look) = DESKTOP_LOOKS.get(idx) {
+                    self.active_look = Some(look.id.to_string());
+                    self.active_user_preset = None;
+                    let work = query_work_area_for_hwnd(self.tray_hwnd);
+                    let dpi = if self.tray_hwnd != 0 {
+                        let d = unsafe { GetDpiForWindow(self.tray_hwnd) };
+                        if d > 0 { (d as f32) / 96.0 } else { 1.0 }
+                    } else {
+                        1.0
+                    };
+                    let templates = build_look_skins(look, work, dpi);
+                    for (skin_name, content) in templates {
+                        let skin_dir = self.skins_dir.join(skin_name);
+                        let _ = std::fs::create_dir_all(&skin_dir);
+                        let ini_path = skin_dir.join(format!("{skin_name}.ini"));
+                        let tmp_path = skin_dir.join(format!("{skin_name}.ini.tmp"));
+                        if std::fs::write(&tmp_path, content.as_bytes()).is_ok() {
+                            if std::fs::rename(&tmp_path, &ini_path).is_err() {
+                                let _ = std::fs::write(&ini_path, content.as_bytes());
+                                let _ = std::fs::remove_file(&tmp_path);
+                            }
+                        }
+                    }
+                    if let Some(ref mut wp) = self.wallpaper {
+                        wp.set_active(look.wallpaper);
+                    }
+                    self.reload_skins(false);
+                    self.trim_memory_caches();
+                }
+            }
+            CcAction::ApplyFont(face) => {
+                let paths: Vec<PathBuf> = self.all_skins.iter().map(|s| s.path.clone()).collect();
+                for path in paths {
+                    let _ = update_widget_keys_in_ini(&path, &[("FontFace", face.clone())]);
+                }
+                self.reload_skins(false);
+            }
+            CcAction::AddWallpaperFile => {
+                let owner = self.control_center.as_ref().map(|c| c.hwnd).unwrap_or(0);
+                if let Some(src) = pick_wallpaper_file(owner) {
+                    if let Some(fname) = src.file_name().and_then(|n| n.to_str()) {
+                        let _ = std::fs::create_dir_all(&self.wallpapers_dir);
+                        let dst = self.wallpapers_dir.join(fname);
+                        let ok = src == dst || std::fs::copy(&src, &dst).is_ok();
+                        if ok {
+                            self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                            if let Some(ref cc) = self.control_center {
+                                self.thumb_cache.ensure_for_files(
+                                    &self.wallpapers_dir,
+                                    &self.wallpaper_files,
+                                    cc.hwnd,
+                                    WM_THUMB_READY,
+                                );
+                            }
+                            if let Some(ref mut wp) = self.wallpaper {
+                                wp.set_active(fname);
+                            }
+                        }
+                    }
                 }
             }
             CcAction::TogglePeek => self.toggle_peek(),
@@ -1651,6 +2572,8 @@ impl AppState {
                 if let Some(ref mut wp) = self.wallpaper {
                     wp.toggle_enabled();
                 }
+                self.refresh_glass_backdrop();
+                self.refresh_all_widgets_now();
             }
             CcAction::ToggleWpPause => {
                 if let Some(ref mut wp) = self.wallpaper {
@@ -1675,20 +2598,150 @@ impl AppState {
                     wp.sync_config();
                 }
             }
+            CcAction::DeleteActiveWallpaper => {
+                if let Some(ref mut wp) = self.wallpaper {
+                    let active = wp.config.active.clone();
+                    if !active.is_empty() && !is_builtin_shader(&active) {
+                        let target_path = self.wallpapers_dir.join(&active);
+                        // Switch away first so file handle is released before removal
+                        let fallback = self
+                            .wallpaper_files
+                            .iter()
+                            .find(|f| !f.eq_ignore_ascii_case(&active))
+                            .cloned()
+                            .unwrap_or_else(|| "SilkMesh.hlsl".to_string());
+                        wp.set_active(&fallback);
+                        let _ = std::fs::remove_file(&target_path);
+                        crate::wallpaper::remove_poster_cache(&self.wallpapers_dir, &active);
+                        self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
+                    }
+                }
+            }
             CcAction::OpenWallpapersDir => open_folder_in_explorer(&self.wallpapers_dir),
             CcAction::SelectWallpaper(name) => {
                 if let Some(ref mut wp) = self.wallpaper {
                     wp.set_active(&name);
                 }
+                self.refresh_glass_backdrop();
+                if self.match_wallpaper_colors {
+                    self.widget_previews.clear();
+                    self.apply_wallpaper_palette_to_all_skins();
+                } else {
+                    self.refresh_all_widgets_now();
+                }
+            }
+            CcAction::SelectWidgetCategory(cat) => {
+                self.widget_category = cat;
+                if let Some(ref mut cc) = self.control_center {
+                    cc.scroll_y = 0.0;
+                    cc.hovered_idx = None;
+                }
+            }
+            CcAction::SelectWidgetSize(sz) => {
+                self.widget_size = sz;
+                self.widget_previews.clear();
+                // Rebuild the active category's widget in the new true form-factor layout!
+                if let Some(target_skin) = self.widget_category.skin_name() {
+                    self.widget_sizes.insert(target_skin.to_string(), sz);
+                    let vid = self
+                        .active_variants
+                        .get(target_skin)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}-glass", target_skin.to_ascii_lowercase()));
+                    if let Some(v) = WIDGET_VARIANTS.iter().find(|v| v.id == vid) {
+                        self.handle_cc_action(CcAction::ApplyWidgetVariant(v.id));
+                        return;
+                    }
+                }
+            }
+            CcAction::SelectWidgetTag(tag) => {
+                self.widget_tag = tag;
+                if let Some(ref mut cc) = self.control_center {
+                    cc.scroll_y = 0.0;
+                    cc.hovered_idx = None;
+                }
+            }
+            CcAction::ApplyWidgetVariant(variant_id) => {
+                if let Some(variant) = WIDGET_VARIANTS.iter().find(|v| v.id == variant_id) {
+                    let target_name = variant.category.skin_name().unwrap_or("Clock");
+                    let (cur_x, cur_y) = self
+                        .all_skins
+                        .iter()
+                        .find(|s| s.name.eq_ignore_ascii_case(target_name))
+                        .map(|s| (s.x, s.y))
+                        .unwrap_or((40, 40));
+                    let pal = if self.match_wallpaper_colors {
+                        self.current_wallpaper_palette()
+                    } else {
+                        None
+                    };
+                    if let Some((skin_name, content)) = build_widget_variant_ini(
+                        variant,
+                        self.widget_size,
+                        cur_x,
+                        cur_y,
+                        self.global_scale,
+                        pal.as_ref(),
+                    ) {
+                        let skin_dir = self.skins_dir.join(skin_name);
+                        let _ = std::fs::create_dir_all(&skin_dir);
+                        let ini_path = skin_dir.join(format!("{skin_name}.ini"));
+                        let tmp_path = skin_dir.join(format!("{skin_name}.ini.tmp"));
+                        if std::fs::write(&tmp_path, content.as_bytes()).is_ok() {
+                            if std::fs::rename(&tmp_path, &ini_path).is_err() {
+                                let _ = std::fs::write(&ini_path, content.as_bytes());
+                                let _ = std::fs::remove_file(&tmp_path);
+                            }
+                        }
+                        self.active_variants
+                            .insert(skin_name.to_string(), variant.id.to_string());
+                        if self.widget_category == WidgetCategory::All {
+                            self.widget_category = variant.category;
+                        }
+                        self.active_look = None;
+                        self.reload_skins(false);
+                    }
+                }
+            }
+            CcAction::PickWidgetColorWheel(r, g, b) => {
+                self.selected_widget_color = Color::from_rgba(r, g, b, 255);
+                self.match_wallpaper_colors = false;
+                let target_skin = self.widget_category.skin_name().unwrap_or("Clock");
+                if let Some(skin) = self
+                    .all_skins
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(target_skin))
+                {
+                    if let Ok(raw) = crate::ini::read_text_with_bom(&skin.path) {
+                        let updated = apply_custom_color_to_ini(&raw, r, g, b);
+                        let _ = crate::ini::write_text_atomic(&skin.path, &updated);
+                        self.reload_skins(false);
+                    }
+                }
+            }
+            CcAction::StartEyedropper => {
+                if let Some(ref cc) = self.control_center {
+                    self.eyedropper_active = !self.eyedropper_active;
+                    if self.eyedropper_active {
+                        unsafe {
+                            SetCapture(cc.hwnd);
+                            SetCursor(LoadCursorW(0, IDC_CROSS as *const u16));
+                        }
+                    } else {
+                        unsafe { ReleaseCapture() };
+                    }
+                }
+            }
+            CcAction::ToggleMatchWallpaper => {
+                self.match_wallpaper_colors = !self.match_wallpaper_colors;
+                self.widget_previews.clear();
+                if self.match_wallpaper_colors {
+                    self.apply_wallpaper_palette_to_all_skins();
+                }
             }
             CcAction::ToggleLockAll => self.global_locked = !self.global_locked,
             CcAction::CycleGridSnap => self.cycle_grid_snap(),
             CcAction::AutoAlignWidgets => self.auto_align_widgets(),
-            CcAction::ReloadSkins => {
-                self.reload_skins(false);
-                self.wallpaper_files = list_wallpapers(&self.wallpapers_dir);
-            }
-            CcAction::OpenSkinsDir => open_folder_in_explorer(&self.skins_dir),
             CcAction::ToggleSkinEnabled(idx) => {
                 if let Some(skin) = self.all_skins.get(idx) {
                     let new_val = if skin.enabled { "0" } else { "1" };
@@ -1703,19 +2756,6 @@ impl AppState {
                         &skin.path,
                         &[("ClickThrough", new_val.to_string())],
                     );
-                    self.reload_skins(false);
-                }
-            }
-            CcAction::SetSkinScale(idx, pct) => {
-                if let Some(skin) = self.all_skins.get(idx) {
-                    let scale_str = match pct {
-                        85 => "0.85",
-                        115 => "1.15",
-                        130 => "1.30",
-                        _ => "1.0",
-                    };
-                    let _ =
-                        update_widget_keys_in_ini(&skin.path, &[("Scale", scale_str.to_string())]);
                     self.reload_skins(false);
                 }
             }
@@ -1740,11 +2780,7 @@ impl AppState {
     }
 
     pub fn cycle_grid_snap(&mut self) {
-        self.grid_snap_px = match self.grid_snap_px {
-            12 => 20,
-            20 => 0,
-            _ => 12,
-        };
+        self.grid_snap_px = if self.grid_snap_px > 0 { 0 } else { 24 };
     }
 
     pub fn auto_align_widgets(&mut self) {
@@ -1799,12 +2835,15 @@ impl AppState {
         let Some(w) = self.widgets.get_mut(widget_idx) else {
             return;
         };
-        if !w.dragging {
-            return;
-        }
+        let was_dragging = w.dragging;
+        let was_pending = w.drag_pending;
         w.dragging = false;
-        if release_capture {
+        w.drag_pending = false;
+        if release_capture && (was_dragging || was_pending) {
             unsafe { ReleaseCapture() };
+        }
+        if !was_dragging {
+            return;
         }
         let lx = to_logical_coord(w.screen_x, w.dpi_scale);
         let ly = to_logical_coord(w.screen_y, w.dpi_scale);
@@ -1998,6 +3037,20 @@ unsafe extern "system" fn tray_wnd_proc(
         } else if msg == WM_RELOAD_SKINS {
             unsafe { (*app_ptr).reload_skins(false) };
             return 0;
+        } else if msg == WM_STUDIO_CMD {
+            unsafe { (*app_ptr).process_studio_commands() };
+            return 0;
+        } else if msg == WM_THUMB_READY {
+            unsafe {
+                let app = &mut *app_ptr;
+                let prev_key = app.glass_backdrop_key.clone();
+                app.refresh_glass_backdrop();
+                if app.glass_backdrop_key != prev_key {
+                    app.refresh_all_widgets_now();
+                }
+                app.sync_studio_state();
+            }
+            return 0;
         } else if msg == WM_UPDATE_NOTIFY {
             if wparam == 1 {
                 unsafe { PostQuitMessage(0) };
@@ -2025,6 +3078,29 @@ unsafe extern "system" fn tray_wnd_proc(
         } else if msg == WM_TIMER && wparam == TIMER_AUTO_UPDATE_PERIODIC {
             unsafe { (*app_ptr).trigger_background_update_check() };
             return 0;
+        } else if msg == WM_TIMER && wparam == TIMER_POST_BOOT_TRIM {
+            unsafe {
+                KillTimer(hwnd, TIMER_POST_BOOT_TRIM);
+                (*app_ptr).trim_memory_caches();
+            }
+            return 0;
+        } else if msg == WM_TIMER && wparam == TIMER_STUDIO_IDLE_CHECK {
+            unsafe {
+                let app = &mut *app_ptr;
+                if app
+                    .studio
+                    .as_ref()
+                    .is_some_and(|s| s.is_idle_past(12_000))
+                {
+                    if let Some(ref s) = app.studio {
+                        s.set_open(false);
+                    }
+                    app.studio_arrange_mode = false;
+                    KillTimer(hwnd, TIMER_STUDIO_IDLE_CHECK);
+                    app.trim_memory_caches();
+                }
+            }
+            return 0;
         } else if msg == WM_TIMER && wparam == TIMER_POST_BOOT_REFRESH {
             unsafe {
                 KillTimer(hwnd, TIMER_POST_BOOT_REFRESH);
@@ -2048,6 +3124,11 @@ unsafe extern "system" fn tray_wnd_proc(
                 },
                 HOTKEY_CONTROL_CENTER => unsafe {
                     (*app_ptr).open_or_toggle_control_center();
+                },
+                HOTKEY_NEXT_PRESET => unsafe {
+                    let app = &mut *app_ptr;
+                    app.cycle_next_preset();
+                    app.sync_studio_state();
                 },
                 _ => {}
             }
@@ -2150,51 +3231,74 @@ unsafe extern "system" fn widget_wnd_proc(
                 }
                 return 0;
             }
-            let can_drag = app.widgets[widget_idx].skin.draggable && !app.global_locked;
+            let studio_open = app.studio.as_ref().is_some_and(|s| s.is_open());
+            if studio_open && !app.studio_arrange_mode {
+                // Direct desktop click-to-select: select this widget in Studio without moving it!
+                app.selected_widget_name = app.widgets[widget_idx].skin.name.clone();
+                app.sync_studio_state();
+                return 0;
+            }
+            let can_drag = app.widgets[widget_idx].skin.draggable
+                && !app.global_locked
+                && app.control_center.is_none();
             if can_drag {
                 let mut pt = POINT::default();
                 unsafe {
                     GetCursorPos(&mut pt);
                     SetCapture(hwnd);
                 }
-                let (wx, wy, ww, wh, dpi_scale) = {
-                    let w = &mut app.widgets[widget_idx];
-                    w.dragging = true;
-                    w.drag_offset = POINT {
-                        x: pt.x - w.screen_x,
-                        y: pt.y - w.screen_y,
-                    };
-                    (w.screen_x, w.screen_y, w.surface.width, w.surface.height, w.dpi_scale)
+                let w = &mut app.widgets[widget_idx];
+                w.drag_pending = true;
+                w.drag_start_cursor = pt;
+                w.dragging = false;
+                w.drag_offset = POINT {
+                    x: pt.x - w.screen_x,
+                    y: pt.y - w.screen_y,
                 };
-                if app.grid_overlay.is_none() {
-                    if let Some(mut ov) = GridOverlay::create(
-                        app.hinstance,
-                        &app.grid_class_wide,
-                        pt,
-                        dpi_scale,
-                    ) {
-                        let drag_rect = SnapRect { x: wx, y: wy, w: ww, h: wh };
-                        let alt_bypass = unsafe { GetKeyState(VK_MENU) } < 0;
-                        let snap = crate::grid::SnapResult {
-                            x: wx,
-                            y: wy,
-                            guides: Vec::new(),
-                            snapped_kind: None,
-                        };
-                        ov.render(
-                            app.grid_snap_px,
-                            drag_rect,
-                            &snap,
-                            alt_bypass,
-                            &mut app.render_cache,
-                        );
-                        app.grid_overlay = Some(ov);
-                    }
-                }
             }
             0
         }
         WM_MOUSEMOVE => {
+            if app.widgets[widget_idx].drag_pending && !app.widgets[widget_idx].dragging {
+                let mut pt = POINT::default();
+                unsafe { GetCursorPos(&mut pt) };
+                let dx = (pt.x - app.widgets[widget_idx].drag_start_cursor.x).abs();
+                let dy = (pt.y - app.widgets[widget_idx].drag_start_cursor.y).abs();
+                let deadzone = (10.0 * app.widgets[widget_idx].dpi_scale).round().max(8.0) as i32;
+                if dx >= deadzone || dy >= deadzone {
+                    let (wx, wy, ww, wh, dpi_scale) = {
+                        let w = &mut app.widgets[widget_idx];
+                        w.drag_pending = false;
+                        w.dragging = true;
+                        (w.screen_x, w.screen_y, w.surface.width, w.surface.height, w.dpi_scale)
+                    };
+                    if app.grid_overlay.is_none() {
+                        if let Some(mut ov) = GridOverlay::create(
+                            app.hinstance,
+                            &app.grid_class_wide,
+                            pt,
+                            dpi_scale,
+                        ) {
+                            let drag_rect = SnapRect { x: wx, y: wy, w: ww, h: wh };
+                            let alt_bypass = unsafe { GetKeyState(VK_MENU) } < 0;
+                            let snap = crate::grid::SnapResult {
+                                x: wx,
+                                y: wy,
+                                guides: Vec::new(),
+                                snapped_kind: None,
+                            };
+                            ov.render(
+                                app.grid_snap_px,
+                                drag_rect,
+                                &snap,
+                                alt_bypass,
+                                &mut app.render_cache,
+                            );
+                            app.grid_overlay = Some(ov);
+                        }
+                    }
+                }
+            }
             if app.widgets[widget_idx].dragging {
                 let mut pt = POINT::default();
                 unsafe { GetCursorPos(&mut pt) };
@@ -2240,7 +3344,7 @@ unsafe extern "system" fn widget_wnd_proc(
                         alt_bypass,
                     )
                 };
-                let drag_rect = {
+                let (drag_rect, is_glass) = {
                     let w = &mut app.widgets[widget_idx];
                     w.screen_x = snap.x;
                     w.screen_y = snap.y;
@@ -2255,13 +3359,20 @@ unsafe extern "system" fn widget_wnd_proc(
                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                         );
                     }
-                    SnapRect {
-                        x: w.screen_x,
-                        y: w.screen_y,
-                        w: w.surface.width,
-                        h: w.surface.height,
-                    }
+                    let a = w.skin.background_color.alpha();
+                    (
+                        SnapRect {
+                            x: w.screen_x,
+                            y: w.screen_y,
+                            w: w.surface.width,
+                            h: w.surface.height,
+                        },
+                        a > 0 && a <= 218,
+                    )
                 };
+                if is_glass {
+                    app.repaint_single_widget(widget_idx);
+                }
                 if let Some(ref mut ov) = app.grid_overlay {
                     ov.render(
                         app.grid_snap_px,
@@ -2383,14 +3494,19 @@ unsafe extern "system" fn cc_wnd_proc(
 
     match msg {
         WM_SETCURSOR => {
-            let hovered = unsafe {
-                (*app_ptr)
-                    .control_center
-                    .as_ref()
-                    .and_then(|cc| cc.hovered_idx)
-                    .is_some()
+            let app = unsafe { &*app_ptr };
+            let cur_id = if app.eyedropper_active {
+                IDC_CROSS
+            } else if app
+                .control_center
+                .as_ref()
+                .and_then(|cc| cc.hovered_idx)
+                .is_some()
+            {
+                IDC_HAND
+            } else {
+                IDC_ARROW
             };
-            let cur_id = if hovered { IDC_HAND } else { IDC_ARROW };
             unsafe {
                 SetCursor(LoadCursorW(0, cur_id as *const u16));
             }
@@ -2458,8 +3574,48 @@ unsafe extern "system" fn cc_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let app = unsafe { &mut *app_ptr };
+            // Eyedropper mode: sample the exact screen pixel under the cursor anywhere on desktop
+            if app.eyedropper_active {
+                app.eyedropper_active = false;
+                let mut pt = POINT::default();
+                unsafe {
+                    GetCursorPos(&mut pt);
+                    ReleaseCapture();
+                    let hdc = GetDC(0);
+                    if hdc != 0 {
+                        let px = GetPixel(hdc, pt.x, pt.y);
+                        ReleaseDC(0, hdc);
+                        if px != 0xFFFF_FFFF {
+                            let r = (px & 0xFF) as u8;
+                            let g = ((px >> 8) & 0xFF) as u8;
+                            let b = ((px >> 16) & 0xFF) as u8;
+                            app.handle_cc_action(CcAction::PickWidgetColorWheel(r, g, b));
+                            return 0;
+                        }
+                    }
+                }
+                app.repaint_control_center();
+                return 0;
+            }
             let cx = (lparam & 0xFFFF) as i16 as i32;
             let cy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            // Check HSV Color Wheel hit first
+            let wheel_color = app.control_center.as_ref().and_then(|cc| {
+                let (wx, wy, ww, wh) = cc.color_wheel_rect?;
+                let lx = (cx as f32) / cc.dpi_scale.max(0.5);
+                let ly = (cy as f32) / cc.dpi_scale.max(0.5);
+                if lx >= wx && lx <= wx + ww && ly >= wy && ly <= wy + wh {
+                    let nx = ((lx - wx) / (ww * 0.5)) - 1.0;
+                    let ny = ((ly - wy) / (wh * 0.5)) - 1.0;
+                    sample_color_wheel(nx, ny)
+                } else {
+                    None
+                }
+            });
+            if let Some((r, g, b)) = wheel_color {
+                app.handle_cc_action(CcAction::PickWidgetColorWheel(r, g, b));
+                return 0;
+            }
             let hit = app
                 .control_center
                 .as_ref()
@@ -2556,6 +3712,10 @@ unsafe extern "system" fn cc_wnd_proc(
             0
         }
         WM_ERASEBKGND => 1,
+        WM_THUMB_READY => {
+            unsafe { (*app_ptr).repaint_control_center() };
+            0
+        }
         WM_CLOSE => {
             unsafe { (*app_ptr).close_control_center() };
             0

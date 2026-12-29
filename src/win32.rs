@@ -36,13 +36,17 @@ pub const WS_VISIBLE: DWORD = 0x1000_0000;
 pub const WS_EX_TRANSPARENT: DWORD = 0x0000_0020;
 pub const WS_EX_TOOLWINDOW: DWORD = 0x0000_0080;
 pub const WS_EX_TOPMOST: DWORD = 0x0000_0008;
+pub const WS_EX_APPWINDOW: DWORD = 0x0004_0000;
 pub const WS_EX_LAYERED: DWORD = 0x0008_0000;
 pub const WS_EX_NOREDIRECTIONBITMAP: DWORD = 0x0020_0000;
 pub const WS_EX_NOACTIVATE: DWORD = 0x0800_0000;
 pub const LWA_ALPHA: DWORD = 0x0000_0002;
+pub const DWMWA_EXTENDED_FRAME_BOUNDS: DWORD = 9;
+pub const DWMWA_CLOAKED: DWORD = 14;
 pub const GWL_STYLE: i32 = -16;
 pub const SMTO_NORMAL: UINT = 0x0000;
 pub const SPI_SETDESKWALLPAPER: UINT = 0x0014;
+pub const SPI_GETDESKWALLPAPER: UINT = 0x0073;
 pub const SPIF_SENDCHANGE: UINT = 0x0002;
 
 // Window messages
@@ -76,6 +80,8 @@ pub const WM_TRAYICON: UINT = WM_APP + 1;
 pub const WM_OPEN_CONTROL_CENTER: UINT = WM_APP + 2;
 pub const WM_UPDATE_NOTIFY: UINT = WM_APP + 3;
 pub const WM_RELOAD_SKINS: UINT = WM_APP + 4;
+pub const WM_THUMB_READY: UINT = WM_APP + 5;
+pub const WM_STUDIO_CMD: UINT = WM_APP + 6;
 pub const VK_ESCAPE: WPARAM = 0x1B;
 pub const VK_MENU: i32 = 0x12;
 pub const SPI_GETWORKAREA: UINT = 0x0030;
@@ -134,6 +140,7 @@ pub const DIB_RGB_COLORS: UINT = 0;
 
 // Cursors & Icons
 pub const IDC_ARROW: usize = 32512;
+pub const IDC_CROSS: usize = 32515;
 pub const IDC_HAND: usize = 32649;
 pub const IDC_SIZEALL: usize = 32646;
 pub const IDI_APPLICATION: usize = 32512;
@@ -186,6 +193,7 @@ pub const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
 pub const IMAGE_LOCK_MODE_READ: UINT = 0x0001;
 pub const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
 pub const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
+pub const ENCODER_PARAMETER_VALUE_TYPE_LONG: DWORD = 4;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 pub const CLSCTX_ALL: DWORD = 0x17;
 pub const COINIT_MULTITHREADED: DWORD = 0x0;
@@ -205,7 +213,7 @@ pub struct SIZE {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RECT {
     pub left: i32,
     pub top: i32,
@@ -589,6 +597,7 @@ unsafe extern "system" {
     pub fn RegisterApplicationRestart(pwzCommandLine: *const u16, dwFlags: DWORD) -> i32;
     pub fn GetLastError() -> DWORD;
     pub fn GetCurrentProcess() -> isize;
+    pub fn GetCurrentProcessId() -> DWORD;
     pub fn GetSystemTimes(
         lpIdleTime: *mut FILETIME,
         lpKernelTime: *mut FILETIME,
@@ -610,6 +619,11 @@ unsafe extern "system" {
         Process: isize,
         ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS,
         cb: DWORD,
+    ) -> BOOL;
+    pub fn SetProcessWorkingSetSize(
+        hProcess: isize,
+        dwMinimumWorkingSetSize: usize,
+        dwMaximumWorkingSetSize: usize,
     ) -> BOOL;
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> isize;
     pub fn GlobalLock(hMem: isize) -> *mut c_void;
@@ -651,6 +665,22 @@ pub struct GpRectI {
     pub Y: i32,
     pub Width: i32,
     pub Height: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpEncoderParameter {
+    pub Guid: GUID,
+    pub NumberOfValues: DWORD,
+    pub Type: DWORD,
+    pub Value: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpEncoderParameters {
+    pub Count: UINT,
+    pub Parameter: [GpEncoderParameter; 1],
 }
 
 #[repr(C, packed(1))]
@@ -815,11 +845,18 @@ unsafe extern "system" {
     pub fn IsZoomed(hWnd: HWND) -> BOOL;
     pub fn IsIconic(hWnd: HWND) -> BOOL;
     pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
     pub fn SetLayeredWindowAttributes(
         hwnd: HWND,
         crKey: DWORD,
         bAlpha: BYTE,
         dwFlags: DWORD,
+    ) -> BOOL;
+    pub fn GetLayeredWindowAttributes(
+        hwnd: HWND,
+        pcrKey: *mut DWORD,
+        pbAlpha: *mut BYTE,
+        pdwFlags: *mut DWORD,
     ) -> BOOL;
     pub fn SendMessageTimeoutW(
         hWnd: HWND,
@@ -857,6 +894,16 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn timeBeginPeriod(uPeriod: UINT) -> UINT;
     pub fn timeEndPeriod(uPeriod: UINT) -> UINT;
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    pub fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        dwAttribute: DWORD,
+        pvAttribute: *mut c_void,
+        cbAttribute: DWORD,
+    ) -> i32;
 }
 
 #[repr(C)]
@@ -910,12 +957,35 @@ pub struct MONITORINFO {
     pub dwFlags: DWORD,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BITMAP {
+    pub bmType: i32,
+    pub bmWidth: i32,
+    pub bmHeight: i32,
+    pub bmWidthBytes: i32,
+    pub bmPlanes: WORD,
+    pub bmBitsPixel: WORD,
+    pub bmBits: *mut c_void,
+}
+
 #[link(name = "gdi32")]
 unsafe extern "system" {
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
     pub fn DeleteDC(hdc: HDC) -> BOOL;
     pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     pub fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    pub fn GetPixel(hdc: HDC, x: i32, y: i32) -> DWORD;
+    pub fn GetObjectW(h: HGDIOBJ, c: i32, pv: *mut c_void) -> i32;
+    pub fn GetDIBits(
+        hdc: HDC,
+        hbm: HBITMAP,
+        start: UINT,
+        cLines: UINT,
+        lpvBits: *mut c_void,
+        lpbmi: *mut BITMAPINFO,
+        usage: UINT,
+    ) -> i32;
     pub fn CreateDIBSection(
         hdc: HDC,
         pbmi: *const BITMAPINFO,
@@ -969,6 +1039,14 @@ unsafe extern "system" {
         width: f32,
         height: f32,
     ) -> i32;
+    pub fn GdipFillEllipse(
+        graphics: *mut c_void,
+        brush: *mut c_void,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> i32;
     pub fn GdipDrawRectangle(
         graphics: *mut c_void,
         pen: *mut c_void,
@@ -1005,6 +1083,13 @@ unsafe extern "system" {
         fontCollection: *mut c_void,
         fontFamily: *mut *mut c_void,
     ) -> i32;
+    pub fn GdipNewPrivateFontCollection(fontCollection: *mut *mut c_void) -> i32;
+    pub fn GdipDeletePrivateFontCollection(fontCollection: *mut *mut c_void) -> i32;
+    pub fn GdipPrivateAddMemoryFont(
+        fontCollection: *mut c_void,
+        memory: *const c_void,
+        length: i32,
+    ) -> i32;
     pub fn GdipGetGenericFontFamilySansSerif(nativeFamily: *mut *mut c_void) -> i32;
     pub fn GdipDeleteFontFamily(fontFamily: *mut c_void) -> i32;
     pub fn GdipCreateFont(
@@ -1034,6 +1119,7 @@ unsafe extern "system" {
         brush: *const c_void,
     ) -> i32;
     pub fn GdipCreateBitmapFromStream(stream: *mut c_void, bitmap: *mut *mut c_void) -> i32;
+    pub fn GdipCreateBitmapFromFile(filename: *const u16, bitmap: *mut *mut c_void) -> i32;
     pub fn GdipCreateBitmapFromScan0(
         width: i32,
         height: i32,
@@ -1041,6 +1127,12 @@ unsafe extern "system" {
         format: i32,
         scan0: *mut u8,
         bitmap: *mut *mut c_void,
+    ) -> i32;
+    pub fn GdipSaveImageToFile(
+        image: *mut c_void,
+        filename: *const u16,
+        clsidEncoder: *const GUID,
+        encoderParams: *const GpEncoderParameters,
     ) -> i32;
     pub fn GdipDisposeImage(image: *mut c_void) -> i32;
     pub fn GdipGetImageWidth(image: *mut c_void, width: *mut UINT) -> i32;
@@ -1106,6 +1198,48 @@ unsafe extern "system" {
         nShowCmd: i32,
     ) -> HINSTANCE;
     pub fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+    pub fn SHCreateItemFromParsingName(
+        pszPath: *const u16,
+        pbc: *mut c_void,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> i32;
+}
+
+pub const OFN_FILEMUSTEXIST: DWORD = 0x0000_1000;
+pub const OFN_PATHMUSTEXIST: DWORD = 0x0000_0800;
+pub const OFN_NOCHANGEDIR: DWORD = 0x0000_0008;
+
+#[repr(C)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: DWORD,
+    pub hwndOwner: HWND,
+    pub hInstance: HINSTANCE,
+    pub lpstrFilter: *const u16,
+    pub lpstrCustomFilter: *mut u16,
+    pub nMaxCustFilter: DWORD,
+    pub nFilterIndex: DWORD,
+    pub lpstrFile: *mut u16,
+    pub nMaxFile: DWORD,
+    pub lpstrFileTitle: *mut u16,
+    pub nMaxFileTitle: DWORD,
+    pub lpstrInitialDir: *const u16,
+    pub lpstrTitle: *const u16,
+    pub Flags: DWORD,
+    pub nFileOffset: WORD,
+    pub nFileExtension: WORD,
+    pub lpstrDefExt: *const u16,
+    pub lCustData: LPARAM,
+    pub lpfnHook: *const c_void,
+    pub lpTemplateName: *const u16,
+    pub pvReserved: *mut c_void,
+    pub dwReserved: DWORD,
+    pub FlagsEx: DWORD,
+}
+
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    pub fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> BOOL;
 }
 
 #[link(name = "iphlpapi")]
@@ -1514,6 +1648,14 @@ unsafe extern "system" {
     pub fn WinHttpCloseHandle(hInternet: isize) -> BOOL;
 }
 
+/// Ask Windows to trim unused initialization and freed heap pages from the process working set.
+pub fn trim_process_working_set() {
+    unsafe {
+        let proc = GetCurrentProcess();
+        let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+    }
+}
+
 /// Convert a Rust `&str` to a null-terminated UTF-16 `Vec<u16>`.
 #[inline]
 pub fn to_wide(s: &str) -> Vec<u16> {
@@ -1639,6 +1781,15 @@ impl LayeredSurface {
         }
         let byte_len = (self.width as usize) * (self.height as usize) * 4;
         unsafe { ptr::write_bytes(self.bits, 0, byte_len) };
+    }
+
+    /// Copy the top-down premultiplied BGRA pixel buffer for offscreen thumbnail previews.
+    pub fn copy_pbgra(&self) -> Vec<u8> {
+        let byte_len = (self.width.max(0) as usize) * (self.height.max(0) as usize) * 4;
+        if self.bits.is_null() || byte_len == 0 {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(self.bits, byte_len).to_vec() }
     }
 
     /// Commit the surface to the layered window at `(x, y)`.

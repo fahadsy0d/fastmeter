@@ -209,6 +209,21 @@ fn apply_widget_section(cfg: &mut SkinConfig, kv: &HashMap<String, String>) {
     if let Some(v) = get_f32(kv, "borderwidth") {
         cfg.border_width = v.max(0.0);
     }
+    if let Some(f) = get_str(kv, "fontface") {
+        let trimmed = f.trim();
+        if !trimmed.is_empty() {
+            cfg.font_face = Some(trimmed.to_string());
+        }
+    }
+    if let Some(c) = get_str(kv, "textcolor").and_then(Color::parse) {
+        cfg.text_color = Some(c);
+    }
+    if let Some(c) = get_str(kv, "subtextcolor").and_then(Color::parse) {
+        cfg.subtext_color = Some(c);
+    }
+    if let Some(c) = get_str(kv, "accentcolor").and_then(Color::parse) {
+        cfg.accent_color = Some(c);
+    }
     if let Some(p) = get_str(kv, "position") {
         cfg.position = PositionMode::parse(p);
     }

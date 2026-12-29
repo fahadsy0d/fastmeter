@@ -1,6 +1,7 @@
 //! Smart snap-to-grid, magnetic widget alignment guides, auto-arrange, and transient drag overlay.
 
-use crate::renderer::{draw_rounded_box, GpGraphics, GpPen, RenderCache};
+use crate::d2d::D2dFrame;
+use crate::renderer::RenderCache;
 use crate::skin::{Align, Color, FontWeight};
 use crate::win32::*;
 use std::ptr;
@@ -60,9 +61,9 @@ pub fn compute_snap(
         };
     }
 
-    let threshold = (10.0 * dpi_scale).round().max(4.0) as i32;
+    let threshold = (14.0 * dpi_scale).round().max(6.0) as i32;
     let margin = (16.0 * dpi_scale).round() as i32;
-    let gap = (10.0 * dpi_scale).round() as i32;
+    let gap = (12.0 * dpi_scale).round() as i32;
     let step = ((grid_px as f32) * dpi_scale).round().max(4.0) as i32;
 
     let mut guides = Vec::new();
@@ -203,7 +204,7 @@ pub fn compute_auto_arrange(
     dpi_scale: f32,
 ) -> Vec<(i32, i32)> {
     let margin = (16.0 * dpi_scale).round() as i32;
-    let gap = (10.0 * dpi_scale).round() as i32;
+    let gap = (12.0 * dpi_scale).round() as i32;
     let mut positions = Vec::with_capacity(sizes.len());
 
     let mut col_right = work_rect.right - margin;
@@ -341,97 +342,86 @@ impl GridOverlay {
         bypass_alt: bool,
         cache: &mut RenderCache,
     ) {
-        self.surface.clear();
+        let Some(engine) = cache.ensure_d2d() else {
+            self.surface.clear();
+            return;
+        };
         {
-            let Some(g) = GpGraphics::from_hdc(self.surface.hdc) else {
+            let Some(mut frame) = engine.begin_frame(&mut self.surface) else {
                 return;
             };
 
-            let w = self.surface.width as f32;
-            let h = self.surface.height as f32;
+            let w = frame.width;
+            let h = frame.height;
             let ox = self.work_rect.left as f32;
             let oy = self.work_rect.top as f32;
             let s = self.dpi_scale;
             let margin = (16.0 * s).round();
 
-            // Subtle alignment grid lines when grid is enabled and Alt isn't held
+            // Soft dot-matrix alignment grid when snap is enabled and Alt isn't held
             if grid_px > 0 && !bypass_alt {
-                let step = ((grid_px as f32) * s).round().max(4.0);
-                if let (Some(minor_b), Some(major_b)) = (
-                    cache.get_brush(Color::from_rgba(255, 255, 255, 11)),
-                    cache.get_brush(Color::from_rgba(255, 255, 255, 24)),
-                ) {
+                let step = ((grid_px as f32) * s).round().max(12.0);
+                let minor_col = Color::from_rgba(255, 255, 255, 38);
+                let major_col = Color::from_rgba(125, 211, 252, 92);
+                let minor_r = (1.1 * s).max(1.0);
+                let major_r = (1.9 * s).max(1.5);
+                let mut row = 0i32;
+                let mut gy = margin;
+                while gy < h - margin * 0.5 {
                     let mut col = 0i32;
                     let mut gx = margin;
                     while gx < w - margin * 0.5 {
-                        let b = if col % 4 == 0 { major_b } else { minor_b };
-                        unsafe { GdipFillRectangle(g.0, b, gx, 0.0, 1.0, h) };
+                        let is_major = row % 4 == 0 && col % 4 == 0;
+                        let (c, r) = if is_major {
+                            (major_col, major_r)
+                        } else {
+                            (minor_col, minor_r)
+                        };
+                        frame.fill_ellipse(gx, gy, r, r, c);
                         gx += step;
                         col += 1;
                     }
-                    let mut row = 0i32;
-                    let mut gy = margin;
-                    while gy < h - margin * 0.5 {
-                        let b = if row % 4 == 0 { major_b } else { minor_b };
-                        unsafe { GdipFillRectangle(g.0, b, 0.0, gy, w, 1.0) };
-                        gy += step;
-                        row += 1;
-                    }
+                    gy += step;
+                    row += 1;
                 }
-
-                // Safe desktop margin frame (16px inset)
-                draw_rounded_box(
-                    &g,
-                    margin,
-                    margin,
-                    (w - margin * 2.0).max(2.0),
-                    (h - margin * 2.0).max(2.0),
-                    10.0 * s,
-                    Color::TRANSPARENT,
-                    Color::from_rgba(56, 189, 248, 52),
-                    1.0 * s,
-                );
             }
 
             // Highlight dragged widget bounding box subtly
-            draw_rounded_box(
-                &g,
+            frame.draw_rounded_rect(
                 (drag_rect.x as f32) - ox,
                 (drag_rect.y as f32) - oy,
                 drag_rect.w as f32,
                 drag_rect.h as f32,
                 14.0 * s,
-                Color::TRANSPARENT,
-                Color::from_rgba(56, 189, 248, 175),
+                Color::from_rgba(56, 189, 248, 185),
                 1.5 * s,
             );
 
             // Magnetic smart alignment guide lines
-            if let Some(pen) = GpPen::new(Color::from_rgba(56, 189, 248, 225), 1.5 * s, true) {
-                for gl in &snap.guides {
-                    let (x0, y0, x1, y1) = if gl.vertical {
-                        let px = (gl.pos as f32) - ox;
-                        (px, (gl.start as f32) - oy, px, (gl.end as f32) - oy)
-                    } else {
-                        let py = (gl.pos as f32) - oy;
-                        ((gl.start as f32) - ox, py, (gl.end as f32) - ox, py)
-                    };
-                    let pts = [PointF { X: x0, Y: y0 }, PointF { X: x1, Y: y1 }];
-                    unsafe { GdipDrawLines(g.0, pen.0, pts.as_ptr(), 2) };
-                }
+            let guide_col = Color::from_rgba(56, 189, 248, 225);
+            for gl in &snap.guides {
+                let (x0, y0, x1, y1) = if gl.vertical {
+                    let px = (gl.pos as f32) - ox;
+                    (px, (gl.start as f32) - oy, px, (gl.end as f32) - oy)
+                } else {
+                    let py = (gl.pos as f32) - oy;
+                    ((gl.start as f32) - ox, py, (gl.end as f32) - ox, py)
+                };
+                frame.draw_line(x0, y0, x1, y1, guide_col, 1.5 * s, true);
             }
 
-            // Compact coordinate + snap HUD pill below or above dragged widget
-            let lx = ((drag_rect.x as f32) / s).round() as i32;
-            let ly = ((drag_rect.y as f32) / s).round() as i32;
+            // Clean, number-free snap indicator pill below or above dragged widget
             let mode_str = if bypass_alt {
-                "Free (Alt)"
+                "Free Move (Alt)"
+            } else if snap.snapped_kind == Some("Aligned") {
+                "Aligned"
+            } else if grid_px > 0 {
+                "Snapped"
             } else {
-                snap.snapped_kind.unwrap_or("Free")
+                "Free Move"
             };
-            let label = format!("X: {lx}  Y: {ly}  •  {mode_str}");
-            let pill_w = 188.0 * s;
-            let pill_h = 24.0 * s;
+            let pill_w = 108.0 * s;
+            let pill_h = 22.0 * s;
             let pill_x = ((drag_rect.x as f32 - ox) + (drag_rect.w as f32 - pill_w) * 0.5)
                 .clamp(margin, (w - pill_w - margin).max(margin));
             let below_y = (drag_rect.y as f32 - oy) + drag_rect.h as f32 + 8.0 * s;
@@ -441,44 +431,46 @@ impl GridOverlay {
                 ((drag_rect.y as f32 - oy) - pill_h - 8.0 * s).max(4.0)
             };
 
-            draw_rounded_box(
-                &g,
-                pill_x,
-                pill_y,
-                pill_w,
-                pill_h,
-                7.0 * s,
-                Color::from_rgba(14, 17, 26, 236),
-                Color::from_rgba(56, 189, 248, 120),
-                1.0 * s,
-            );
-            if let (Some(font), Some(sf), Some(brush)) = (
-                cache.get_font("Segoe UI", 8.5 * 1.3333 * s, FontWeight::Bold),
-                cache.get_format(Align::Center, Align::Center),
-                cache.get_brush(Color::from_rgba(226, 232, 240, 250)),
-            ) {
-                let wide = to_wide(&label);
-                let rect = RectF {
-                    X: pill_x,
-                    Y: pill_y,
-                    Width: pill_w,
-                    Height: pill_h,
-                };
-                unsafe {
-                    GdipDrawString(
-                        g.0,
-                        wide.as_ptr(),
-                        (wide.len() as i32) - 1,
-                        font,
-                        &rect,
-                        sf,
-                        brush,
-                    );
-                }
-            }
+            draw_snap_pill(&mut frame, pill_x, pill_y, pill_w, pill_h, s, mode_str);
         }
         self.surface.present(self.hwnd, self.work_rect.left, self.work_rect.top);
     }
+}
+
+fn draw_snap_pill(
+    frame: &mut D2dFrame<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    s: f32,
+    label: &str,
+) {
+    frame.draw_rounded_box(
+        x,
+        y,
+        w,
+        h,
+        7.0 * s,
+        Color::from_rgba(14, 17, 26, 232),
+        Color::from_rgba(56, 189, 248, 130),
+        1.0 * s,
+    );
+    frame.draw_text(
+        label,
+        x,
+        y,
+        w,
+        h,
+        "Plus Jakarta Sans",
+        8.5 * 1.3333 * s,
+        FontWeight::Bold,
+        Color::from_rgba(226, 232, 240, 250),
+        Align::Center,
+        Align::Center,
+        0.2 * s,
+        false,
+    );
 }
 
 impl Drop for GridOverlay {
@@ -508,10 +500,10 @@ mod tests {
             h: 98,
         }];
 
-        // Dragged near Clock's left edge (1643) & 10px stack gap below (16+98+10 = 124) -> snaps cleanly!
-        let res = compute_snap(1644, 127, 264, 226, work, 1.0, 12, &others, false);
+        // Dragged near Clock's left edge (1643) & 12px Bento gap below (16+98+12 = 126) -> snaps cleanly!
+        let res = compute_snap(1644, 129, 264, 226, work, 1.0, 12, &others, false);
         assert_eq!(res.x, 1640);
-        assert_eq!(res.y, 124);
+        assert_eq!(res.y, 126);
         assert_eq!(res.snapped_kind, Some("Aligned"));
         assert!(!res.guides.is_empty());
 
@@ -541,10 +533,10 @@ mod tests {
         assert_eq!(pos.len(), 4);
         // First 3 fit in column 1 (x = 1366 - 16 - 264 = 1086)
         assert_eq!(pos[0], (1086, 16));
-        assert_eq!(pos[1], (1086, 124));
-        assert_eq!(pos[2], (1086, 360));
+        assert_eq!(pos[1], (1086, 126));
+        assert_eq!(pos[2], (1086, 364));
         // 4th widget (260px tall) overflows 720-16=704 bottom -> wraps cleanly to column 2!
-        assert_eq!(pos[3], (1086 - 264 - 10, 16));
+        assert_eq!(pos[3], (1086 - 264 - 12, 16));
     }
 
     #[test]
@@ -562,6 +554,6 @@ mod tests {
         let sizes = vec![(264, 98), (264, 226)];
         let pos = compute_auto_arrange(&sizes, secondary_work, 1.0);
         assert_eq!(pos[0], (3840 - 16 - 264, 16));
-        assert_eq!(pos[1], (3840 - 16 - 264, 124));
+        assert_eq!(pos[1], (3840 - 16 - 264, 126));
     }
 }

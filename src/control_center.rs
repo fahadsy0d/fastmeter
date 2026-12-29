@@ -1,18 +1,26 @@
-//! Fast, native GDI+ Control Center dashboard for switching wallpapers, widgets, sizes, and settings.
+//! Fast, native Direct2D + DirectWrite Control Center dashboard for switching wallpapers,
+//! widgets, sizes, and settings with typography matched to the active Desktop Look.
 
+use crate::d2d::D2dFrame;
 use crate::desktop_host::PauseReason;
-use crate::renderer::{draw_rounded_box, GpBrush, GpGraphics, RenderCache};
+use crate::renderer::RenderCache;
 use crate::skin::{Align, Color, FontWeight, SkinConfig};
+use crate::styles::{
+    StyleTag, ThumbImage, WidgetCategory, WidgetSize, DESKTOP_LOOKS, FONT_CHOICES, WIDGET_VARIANTS,
+};
 use crate::updater::{UpdateStatus, APP_VERSION};
 use crate::wallpaper::WallpaperConfig;
 use crate::win32::*;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 pub const CC_CLASS: &str = "FastMeterControlCenterClass";
-pub const CC_WIDTH: i32 = 660;
-pub const CC_HEIGHT: i32 = 486;
+pub const CC_WIDTH: i32 = 900;
+pub const CC_HEIGHT: i32 = 640;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CcTab {
+    Looks,
     Wallpapers,
     Widgets,
     System,
@@ -24,23 +32,32 @@ pub enum CcAction {
     SwitchTab(CcTab),
     TogglePeek,
     TogglePanelHide,
+    // Looks & Fonts
+    ApplyLook(usize),
+    ApplyFont(String),
     // Wallpapers
     ToggleWpEnabled,
     ToggleWpPause,
     ToggleWpFullscreen,
     ToggleWpBatteryThrottle,
     ToggleWpBatteryPause,
+    AddWallpaperFile,
+    DeleteActiveWallpaper,
     OpenWallpapersDir,
     SelectWallpaper(String),
     // Widgets
+    SelectWidgetCategory(WidgetCategory),
+    SelectWidgetSize(WidgetSize),
+    SelectWidgetTag(StyleTag),
+    ApplyWidgetVariant(&'static str),
+    PickWidgetColorWheel(u8, u8, u8),
+    StartEyedropper,
+    ToggleMatchWallpaper,
     ToggleLockAll,
     CycleGridSnap,
     AutoAlignWidgets,
-    ReloadSkins,
-    OpenSkinsDir,
     ToggleSkinEnabled(usize),
     ToggleSkinClickThrough(usize),
-    SetSkinScale(usize, u32), // scale in percent: 85, 100, 115, 130
     // System
     ToggleLogonTask,
     ToggleRegistryStartup,
@@ -74,6 +91,18 @@ pub struct CcViewModel<'a> {
     pub wp_pause_reason: PauseReason,
     pub wp_error: Option<&'a str>,
     pub wp_files: &'a [String],
+    pub wp_thumbs: &'a HashMap<String, Arc<ThumbImage>>,
+    pub active_look: Option<&'a str>,
+    pub active_font: &'a str,
+    pub widget_category: WidgetCategory,
+    pub widget_size: WidgetSize,
+    pub widget_tag: StyleTag,
+    pub active_variants: &'a HashMap<String, String>,
+    pub widget_previews: &'a HashMap<String, Arc<ThumbImage>>,
+    pub color_wheel: Option<&'a Arc<ThumbImage>>,
+    pub selected_widget_color: Color,
+    pub eyedropper_active: bool,
+    pub match_wallpaper_colors: bool,
     pub logon_task_enabled: bool,
     pub reg_startup_enabled: bool,
     pub hotkey_failures: &'a [&'static str],
@@ -95,6 +124,7 @@ pub struct ControlCenterWindow {
     pub drag_offset: POINT,
     pub tracking_leave: bool,
     pub clip_y: Option<(f32, f32)>,
+    pub color_wheel_rect: Option<(f32, f32, f32, f32)>,
 }
 
 impl ControlCenterWindow {
@@ -132,11 +162,20 @@ pub fn render_control_center(
     cache: &mut RenderCache,
 ) {
     cc.hit_boxes.clear();
-    cc.surface.clear();
+    let Some(engine) = cache.ensure_d2d() else {
+        cc.surface.clear();
+        return;
+    };
+    let ui_font = if vm.active_font.is_empty() {
+        "Plus Jakarta Sans"
+    } else {
+        vm.active_font
+    };
     {
-        let Some(g) = GpGraphics::from_hdc(cc.surface.hdc) else {
+        let Some(mut g) = engine.begin_frame(&mut cc.surface) else {
             return;
         };
+    let cache = ui_font;
     let s = cc.dpi_scale;
     let w = CC_WIDTH as f32;
     let h = CC_HEIGHT as f32;
@@ -170,7 +209,7 @@ pub fn render_control_center(
 
     // Brand header
     draw_text(
-        &g,
+        &mut g,
         cache,
         "FASTMETER",
         22.0,
@@ -184,7 +223,7 @@ pub fn render_control_center(
         Align::Near,
     );
     draw_text(
-        &g,
+        &mut g,
         cache,
         &format!("Control Center • {:.0}ms", vm.boot_ms),
         22.0,
@@ -200,9 +239,10 @@ pub fn render_control_center(
 
     // Sidebar tabs
     let tabs = [
-        (CcTab::Wallpapers, "Wallpapers", 78.0),
-        (CcTab::Widgets, "Widgets", 120.0),
-        (CcTab::System, "System & Keys", 162.0),
+        (CcTab::Looks, "Looks & Fonts", 76.0),
+        (CcTab::Wallpapers, "Wallpapers", 116.0),
+        (CcTab::Widgets, "Widgets", 156.0),
+        (CcTab::System, "System & Keys", 196.0),
     ];
     for (tab, label, ty) in tabs {
         let active = vm.tab == tab;
@@ -232,7 +272,7 @@ pub fn render_control_center(
             1.0 * s,
         );
         draw_text(
-            &g,
+            &mut g,
             cache,
             label,
             28.0,
@@ -260,11 +300,11 @@ pub fn render_control_center(
 
     // Sidebar bottom quick actions
     draw_pill_button(
-        &g,
+        &mut g,
         cache,
         cc,
         16.0,
-        396.0,
+        h - 90.0,
         132.0,
         32.0,
         if vm.peeking { "Unpeek Panel" } else { "Peek Panel" },
@@ -273,11 +313,11 @@ pub fn render_control_center(
         CcAction::TogglePeek,
     );
     draw_pill_button(
-        &g,
+        &mut g,
         cache,
         cc,
         16.0,
-        436.0,
+        h - 50.0,
         132.0,
         32.0,
         if vm.panel_visible { "Hide Panel" } else { "Show Panel" },
@@ -288,12 +328,13 @@ pub fn render_control_center(
 
     // Top bar title & close button
     let page_title = match vm.tab {
+        CcTab::Looks => "Desktop Looks & Fonts",
         CcTab::Wallpapers => "Live Wallpapers",
         CcTab::Widgets => "Desktop Widgets",
         CcTab::System => "Shortcuts & System",
     };
     draw_text(
-        &g,
+        &mut g,
         cache,
         page_title,
         176.0,
@@ -307,11 +348,12 @@ pub fn render_control_center(
         Align::Near,
     );
 
+    let close_x = w - 44.0;
     let close_idx = cc.hit_boxes.len();
     let close_hover = vm.hovered_idx == Some(close_idx);
     draw_rounded_box(
         &g,
-        616.0 * s,
+        close_x * s,
         14.0 * s,
         28.0 * s,
         28.0 * s,
@@ -325,10 +367,10 @@ pub fn render_control_center(
         0.0,
     );
     draw_text(
-        &g,
+        &mut g,
         cache,
         "×",
-        616.0,
+        close_x,
         14.0,
         28.0,
         28.0,
@@ -339,19 +381,23 @@ pub fn render_control_center(
         Align::Center,
     );
     cc.hit_boxes.push(HitBox {
-        x: 616.0,
+        x: close_x,
         y: 14.0,
         w: 28.0,
         h: 28.0,
         action: CcAction::Close,
     });
 
+    let cx = 176.0f32;
+    let cw = w - cx - 20.0;
+    let top_y = 64.0f32;
+
     // Divider under header
     draw_rounded_box(
         &g,
-        176.0 * s,
+        cx * s,
         52.0 * s,
-        468.0 * s,
+        cw * s,
         1.0 * s,
         0.0,
         Color::from_rgba(255, 255, 255, 18),
@@ -359,20 +405,21 @@ pub fn render_control_center(
         0.0,
     );
 
-    let cx = 176.0f32;
-    let cw = 468.0f32;
-    let top_y = 64.0f32;
     cc.clip_y = None;
+    cc.color_wheel_rect = None;
 
     match vm.tab {
+        CcTab::Looks => {
+            cc.max_scroll = render_looks_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
+        }
         CcTab::Wallpapers => {
-            cc.max_scroll = render_wallpapers_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_wallpapers_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
         CcTab::Widgets => {
-            cc.max_scroll = render_widgets_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_widgets_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
         CcTab::System => {
-            cc.max_scroll = render_system_tab(&g, cache, cc, vm, cx, top_y, cw, s);
+            cc.max_scroll = render_system_tab(&mut g, cache, cc, vm, cx, top_y, cw, s);
         }
     }
     cc.clip_y = None;
@@ -384,9 +431,256 @@ pub fn render_control_center(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_looks_tab(
+    g: &mut D2dFrame<'_>,
+    cache: &str,
+    cc: &mut ControlCenterWindow,
+    vm: &CcViewModel<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    s: f32,
+) -> f32 {
+    // Intro banner
+    draw_rounded_box(
+        g,
+        x * s,
+        y * s,
+        w * s,
+        46.0 * s,
+        11.0 * s,
+        Color::from_rgba(255, 255, 255, 10),
+        Color::from_rgba(255, 255, 255, 18),
+        1.0 * s,
+    );
+    draw_text(
+        g,
+        cache,
+        "1-Click Desktop Styles",
+        x + 14.0,
+        y + 7.0,
+        w - 130.0,
+        18.0,
+        s,
+        10.5,
+        FontWeight::Bold,
+        Color::from_rgba(241, 245, 249, 255),
+        Align::Near,
+    );
+    draw_text(
+        g,
+        cache,
+        "Applies matching glass card colors, bundled font & shader in one click.",
+        x + 14.0,
+        y + 25.0,
+        w - 130.0,
+        15.0,
+        s,
+        8.2,
+        FontWeight::Regular,
+        Color::from_rgba(148, 163, 184, 225),
+        Align::Near,
+    );
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        x + w - 108.0,
+        y + 9.0,
+        96.0,
+        28.0,
+        "Auto-Align",
+        false,
+        vm.hovered_idx,
+        CcAction::AutoAlignWidgets,
+    );
+
+    // Compact 1-Click Bundled Font strip (always visible above Look cards)
+    let font_y = y + 52.0;
+    let btn_gap = 6.0;
+    let btn_w = (w - btn_gap * ((FONT_CHOICES.len() as f32) - 1.0)) / (FONT_CHOICES.len() as f32);
+    for (i, &(full_name, short_label)) in FONT_CHOICES.iter().enumerate() {
+        let bx = x + (i as f32) * (btn_w + btn_gap);
+        let active = vm.active_font.eq_ignore_ascii_case(full_name);
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            bx,
+            font_y,
+            btn_w,
+            26.0,
+            short_label,
+            active,
+            vm.hovered_idx,
+            CcAction::ApplyFont(full_name.to_string()),
+        );
+    }
+
+    let clip_top = y + 86.0;
+    let clip_bottom = CC_HEIGHT as f32 - 12.0;
+    let mut cur_y = y + 90.0 - vm.scroll_y;
+
+    cc.clip_y = Some((clip_top, clip_bottom));
+    g.push_clip_rect((x - 2.0) * s, clip_top * s, (w + 4.0) * s, (clip_bottom - clip_top) * s);
+
+    let col_w = (w - 12.0) * 0.5;
+    let card_h = 68.0f32;
+    for (idx, look) in DESKTOP_LOOKS.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let cx = x + (col as f32) * (col_w + 12.0);
+        let cy = cur_y + (row as f32) * (card_h + 8.0);
+        if cy + card_h <= clip_top || cy >= clip_bottom {
+            continue;
+        }
+
+        let is_active = vm.active_look == Some(look.id);
+        let hb_idx = cc.hit_boxes.len();
+        let hovered = vm.hovered_idx == Some(hb_idx);
+        let fill = if is_active {
+            Color::from_rgba(56, 189, 248, 28)
+        } else if hovered {
+            Color::from_rgba(255, 255, 255, 18)
+        } else {
+            Color::from_rgba(255, 255, 255, 9)
+        };
+        let border = if is_active {
+            look.accent.with_alpha(210)
+        } else {
+            Color::from_rgba(255, 255, 255, 22)
+        };
+        draw_rounded_box(
+            g,
+            cx * s,
+            cy * s,
+            col_w * s,
+            card_h * s,
+            11.0 * s,
+            fill,
+            border,
+            (if is_active { 1.5 } else { 1.0 }) * s,
+        );
+
+        // Mini desktop preview swatch (gradient backdrop + frosted widget pill)
+        let sx = cx + 10.0;
+        let sy = cy + 9.0;
+        let sw = 52.0;
+        let sh = 50.0;
+        draw_rounded_box(
+            g,
+            sx * s,
+            sy * s,
+            sw * s,
+            sh * s,
+            9.0 * s,
+            look.preview_a,
+            Color::from_rgba(255, 255, 255, 55),
+            1.0 * s,
+        );
+        draw_rounded_box(
+            g,
+            (sx + 18.0) * s,
+            (sy + 18.0) * s,
+            (sw - 20.0) * s,
+            (sh - 20.0) * s,
+            7.0 * s,
+            look.preview_b.with_alpha(205),
+            Color::TRANSPARENT,
+            0.0,
+        );
+        let card_bg = Color::parse(look.bg_color).unwrap_or(Color::from_rgba(20, 24, 36, 180));
+        let card_bd = Color::parse(look.border_color).unwrap_or(Color::from_rgba(255, 255, 255, 60));
+        draw_rounded_box(
+            g,
+            (sx + 7.0) * s,
+            (sy + 11.0) * s,
+            38.0 * s,
+            26.0 * s,
+            5.0 * s,
+            card_bg,
+            card_bd,
+            1.0 * s,
+        );
+
+        draw_text(
+            g,
+            cache,
+            look.name,
+            cx + 70.0,
+            cy + 9.0,
+            col_w - 78.0,
+            18.0,
+            s,
+            10.2,
+            FontWeight::Bold,
+            Color::from_rgba(244, 247, 255, 255),
+            Align::Near,
+        );
+        draw_text(
+            g,
+            cache,
+            look.tagline,
+            cx + 70.0,
+            cy + 28.0,
+            col_w - 78.0,
+            15.0,
+            s,
+            7.8,
+            FontWeight::Regular,
+            Color::from_rgba(148, 163, 184, 225),
+            Align::Near,
+        );
+        draw_text(
+            g,
+            cache,
+            if is_active {
+                "ACTIVE LOOK"
+            } else {
+                look.font_face
+            },
+            cx + 70.0,
+            cy + 46.0,
+            col_w - 78.0,
+            14.0,
+            s,
+            7.8,
+            FontWeight::Bold,
+            if is_active {
+                look.accent
+            } else {
+                Color::from_rgba(186, 200, 224, 185)
+            },
+            Align::Near,
+        );
+
+        cc.push_hit_box(cx, cy, col_w, card_h, CcAction::ApplyLook(idx));
+    }
+
+    let look_rows = DESKTOP_LOOKS.len().div_ceil(2);
+    cur_y += (look_rows as f32) * (card_h + 8.0) + 4.0;
+
+    cc.clip_y = None;
+    g.pop_clip_rect();
+
+    let content_bottom = cur_y + vm.scroll_y;
+    let max_scroll = (content_bottom - clip_bottom).max(0.0);
+    draw_scrollbar(
+        g,
+        x + w + 4.0,
+        clip_top,
+        clip_bottom - clip_top,
+        vm.scroll_y,
+        max_scroll,
+        s,
+    );
+    max_scroll
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_wallpapers_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -467,13 +761,40 @@ fn render_wallpapers_tab(
         Align::Near,
     );
 
+    // Top-right Add, Delete, Pause, and Enable switch
     draw_pill_button(
         g,
         cache,
         cc,
-        x + 296.0,
+        x + w - 332.0,
         y + 13.0,
-        92.0,
+        74.0,
+        28.0,
+        "+ Add",
+        true,
+        vm.hovered_idx,
+        CcAction::AddWallpaperFile,
+    );
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        x + w - 252.0,
+        y + 13.0,
+        72.0,
+        28.0,
+        "Delete",
+        false,
+        vm.hovered_idx,
+        CcAction::DeleteActiveWallpaper,
+    );
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        x + w - 174.0,
+        y + 13.0,
+        104.0,
         28.0,
         if vm.wp_user_paused { "Resume" } else { "Pause" },
         vm.wp_user_paused,
@@ -498,16 +819,7 @@ fn render_wallpapers_tab(
     let rows = vm.wp_files.len().div_ceil(2);
 
     cc.clip_y = Some((clip_top, clip_bottom));
-    unsafe {
-        GdipSetClipRect(
-            g.0,
-            (x - 2.0) * s,
-            clip_top * s,
-            (w + 4.0) * s,
-            (clip_bottom - clip_top) * s,
-            COMBINE_MODE_REPLACE,
-        );
-    }
+    g.push_clip_rect((x - 2.0) * s, clip_top * s, (w + 4.0) * s, (clip_bottom - clip_top) * s);
 
     for (idx, fname) in vm.wp_files.iter().enumerate() {
         let col = idx % 2;
@@ -545,8 +857,43 @@ fn render_wallpapers_tab(
             (if is_active { 1.5 } else { 1.0 }) * s,
         );
 
-        // Preview swatch
-        draw_wallpaper_swatch(g, cx + 10.0, cy + 12.0, 44.0, 44.0, s, fname);
+        // Preview thumbnail (real Shell video/image frame or procedural shader preview)
+        let thumb_x = cx + 8.0;
+        let thumb_y = cy + 8.0;
+        let thumb_w = 78.0;
+        let thumb_h = 52.0;
+        if let Some(thumb) = vm.wp_thumbs.get(fname) {
+            if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap(fname, thumb) {
+                if g.push_rounded_clip(thumb_x * s, thumb_y * s, thumb_w * s, thumb_h * s, 7.0 * s) {
+                    g.draw_bitmap_cover(
+                        bmp,
+                        thumb_x * s,
+                        thumb_y * s,
+                        thumb_w * s,
+                        thumb_h * s,
+                        bw,
+                        bh,
+                        1.0,
+                    );
+                    g.pop_layer();
+                    draw_rounded_box(
+                        g,
+                        thumb_x * s,
+                        thumb_y * s,
+                        thumb_w * s,
+                        thumb_h * s,
+                        7.0 * s,
+                        Color::TRANSPARENT,
+                        Color::from_rgba(255, 255, 255, 42),
+                        1.0 * s,
+                    );
+                }
+            } else {
+                draw_wallpaper_swatch(g, thumb_x, thumb_y, thumb_w, thumb_h, s, fname);
+            }
+        } else {
+            draw_wallpaper_swatch(g, thumb_x, thumb_y, thumb_w, thumb_h, s, fname);
+        }
 
         let is_shader = fname.to_ascii_lowercase().ends_with(".hlsl");
         let display = fname
@@ -557,12 +904,12 @@ fn render_wallpapers_tab(
             g,
             cache,
             display,
-            cx + 64.0,
+            cx + 94.0,
             cy + 14.0,
-            col_w - 74.0,
+            col_w - 102.0,
             20.0,
             s,
-            11.0,
+            10.5,
             FontWeight::Bold,
             Color::from_rgba(241, 245, 249, 255),
             Align::Near,
@@ -573,13 +920,13 @@ fn render_wallpapers_tab(
             if is_active {
                 "ACTIVE"
             } else if is_shader {
-                "GPU Shader • 60+ FPS"
+                "GPU Shader"
             } else {
                 "Video Wallpaper"
             },
-            cx + 64.0,
+            cx + 94.0,
             cy + 36.0,
-            col_w - 74.0,
+            col_w - 102.0,
             16.0,
             s,
             8.5,
@@ -635,9 +982,22 @@ fn render_wallpapers_tab(
             cc,
             x,
             cur_y + 4.0,
-            188.0,
+            168.0,
             30.0,
-            "+ Open Wallpapers Folder",
+            "+ Add Wallpaper...",
+            true,
+            vm.hovered_idx,
+            CcAction::AddWallpaperFile,
+        );
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            x + 178.0,
+            cur_y + 4.0,
+            176.0,
+            30.0,
+            "Open Wallpapers Folder",
             false,
             vm.hovered_idx,
             CcAction::OpenWallpapersDir,
@@ -646,7 +1006,7 @@ fn render_wallpapers_tab(
     cur_y += 42.0;
 
     cc.clip_y = None;
-    unsafe { GdipResetClip(g.0) };
+    g.pop_clip_rect();
 
     let content_bottom = cur_y + vm.scroll_y;
     let max_scroll = (content_bottom - clip_bottom).max(0.0);
@@ -656,8 +1016,8 @@ fn render_wallpapers_tab(
 
 #[allow(clippy::too_many_arguments)]
 fn render_widgets_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -665,46 +1025,503 @@ fn render_widgets_tab(
     w: f32,
     s: f32,
 ) -> f32 {
-    // Top action bar (clean 468px fit)
-    draw_pill_button(
-        g,
-        cache,
-        cc,
-        x,
-        y,
-        108.0,
-        30.0,
-        if vm.global_locked { "Locked" } else { "Lock Drag" },
-        vm.global_locked,
-        vm.hovered_idx,
-        CcAction::ToggleLockAll,
+    // Two-pane layout: Gallery on the left, dedicated Widget Settings Inspector on the right
+    let insp_w = 232.0f32;
+    let pane_gap = 14.0f32;
+    let gallery_w = (w - insp_w - pane_gap).max(360.0);
+    let insp_x = x + gallery_w + pane_gap;
+    let pane_h = (CC_HEIGHT as f32 - y - 14.0).max(300.0);
+
+    // --- LEFT PANE: Category tabs + Style Tag Filter + Live-Preview Gallery ---
+    let cats = [
+        (WidgetCategory::All, "All", 46.0),
+        (WidgetCategory::Clock, "Clock", 62.0),
+        (WidgetCategory::Media, "Media", 64.0),
+        (WidgetCategory::System, "System", 70.0),
+        (WidgetCategory::Devices, "Devices", 74.0),
+    ];
+    let mut cx_btn = x;
+    for (cat, label, bw) in cats {
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            cx_btn,
+            y,
+            bw,
+            28.0,
+            label,
+            vm.widget_category == cat,
+            vm.hovered_idx,
+            CcAction::SelectWidgetCategory(cat),
+        );
+        cx_btn += bw + 6.0;
+    }
+
+    // Row 2: Cross-category Style Tag Filter (All | Zen | Glass | Cozy | Noir | Space | Cyber | Work)
+    let row2_y = y + 36.0;
+    let tags = [
+        StyleTag::All,
+        StyleTag::Zen,
+        StyleTag::Glass,
+        StyleTag::Cozy,
+        StyleTag::Noir,
+        StyleTag::Space,
+        StyleTag::Cyber,
+        StyleTag::Work,
+    ];
+    let tag_gap = 5.0;
+    let tag_w = (gallery_w - tag_gap * ((tags.len() as f32) - 1.0)) / (tags.len() as f32);
+    for (i, tag) in tags.iter().enumerate() {
+        let tx = x + (i as f32) * (tag_w + tag_gap);
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            tx,
+            row2_y,
+            tag_w,
+            24.0,
+            tag.label(),
+            vm.widget_tag == *tag,
+            vm.hovered_idx,
+            CcAction::SelectWidgetTag(*tag),
+        );
+    }
+
+    let clip_top = y + 68.0;
+    let clip_bottom = CC_HEIGHT as f32 - 14.0;
+    cc.clip_y = Some((clip_top, clip_bottom));
+    g.push_clip_rect(
+        (x - 2.0) * s,
+        clip_top * s,
+        (gallery_w + 4.0) * s,
+        (clip_bottom - clip_top) * s,
     );
-    let grid_label = match vm.grid_snap_px {
-        0 => "Grid: Off",
-        20 => "Grid: 20px",
-        _ => "Grid: 12px",
-    };
-    draw_pill_button(
+
+    let filtered: Vec<_> = WIDGET_VARIANTS
+        .iter()
+        .filter(|v| {
+            (vm.widget_category == WidgetCategory::All || v.category == vm.widget_category)
+                && (vm.widget_tag == StyleTag::All || v.tag == vm.widget_tag)
+        })
+        .collect();
+
+    let mut cur_y = y + 72.0 - vm.scroll_y;
+    let col_gap = 10.0;
+    let col_w = (gallery_w - col_gap) * 0.5;
+    let card_h = 142.0f32;
+    let preview_h = 88.0f32;
+
+    for (idx, v) in filtered.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let cx = x + (col as f32) * (col_w + col_gap);
+        let cy = cur_y + (row as f32) * (card_h + 10.0);
+        if cy + card_h <= clip_top || cy >= clip_bottom {
+            continue;
+        }
+
+        let is_active = v
+            .category
+            .skin_name()
+            .and_then(|sn| vm.active_variants.get(sn))
+            .is_some_and(|cur| cur == v.id);
+        let hb_idx = cc.hit_boxes.len();
+        let hovered = vm.hovered_idx == Some(hb_idx);
+        let fill = if is_active {
+            Color::from_rgba(56, 189, 248, 28)
+        } else if hovered {
+            Color::from_rgba(255, 255, 255, 18)
+        } else {
+            Color::from_rgba(255, 255, 255, 9)
+        };
+        let border = if is_active {
+            v.preview_accent.with_alpha(220)
+        } else {
+            Color::from_rgba(255, 255, 255, 22)
+        };
+        draw_rounded_box(
+            g,
+            cx * s,
+            cy * s,
+            col_w * s,
+            card_h * s,
+            12.0 * s,
+            fill,
+            border,
+            (if is_active { 1.6 } else { 1.0 }) * s,
+        );
+
+        // Live-rendered widget preview canvas
+        let px = cx + 7.0;
+        let py = cy + 7.0;
+        let pw = col_w - 14.0;
+        let ph = preview_h;
+        let backdrop = if matches!(v.tag, StyleTag::Zen | StyleTag::Cozy) && !vm.match_wallpaper_colors {
+            Color::from_rgba(232, 226, 214, 240)
+        } else if matches!(v.tag, StyleTag::Glass) && !vm.match_wallpaper_colors {
+            Color::from_rgba(68, 76, 148, 220)
+        } else {
+            Color::from_rgba(10, 14, 24, 225)
+        };
+        draw_rounded_box(
+            g,
+            px * s,
+            py * s,
+            pw * s,
+            ph * s,
+            9.0 * s,
+            backdrop,
+            Color::from_rgba(255, 255, 255, 26),
+            1.0 * s,
+        );
+
+        if let Some(thumb) = vm.widget_previews.get(v.id) {
+            let cache_key = format!(
+                "wpv:{}:{}",
+                v.id,
+                if vm.match_wallpaper_colors { "m" } else { "d" }
+            );
+            if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap(&cache_key, thumb) {
+                let tw = thumb.width.max(1) as f32;
+                let th = thumb.height.max(1) as f32;
+                let avail_w = (pw - 12.0).max(8.0);
+                let avail_h = (ph - 8.0).max(8.0);
+                let fit = (avail_w / tw).min(avail_h / th).min(1.0);
+                let dw = tw * fit;
+                let dh = th * fit;
+                let dx = px + (pw - dw) * 0.5;
+                let dy = py + (ph - dh) * 0.5;
+                if g.push_rounded_clip(px * s, py * s, pw * s, ph * s, 9.0 * s) {
+                    g.draw_bitmap_region(
+                        bmp,
+                        dx * s,
+                        dy * s,
+                        dw * s,
+                        dh * s,
+                        0.0,
+                        0.0,
+                        bw as f32,
+                        bh as f32,
+                        1.0,
+                    );
+                    g.pop_layer();
+                }
+            }
+        }
+
+        // Card footer
+        let fy = py + ph + 7.0;
+        draw_text(
+            g,
+            cache,
+            v.name,
+            cx + 10.0,
+            fy,
+            col_w - 68.0,
+            18.0,
+            s,
+            9.8,
+            FontWeight::Bold,
+            Color::from_rgba(244, 247, 255, 255),
+            Align::Near,
+        );
+        draw_text(
+            g,
+            cache,
+            if is_active { "ACTIVE" } else { v.tag.label() },
+            cx + col_w - 58.0,
+            fy + 2.0,
+            48.0,
+            15.0,
+            s,
+            7.4,
+            FontWeight::Bold,
+            if is_active {
+                v.preview_accent
+            } else {
+                Color::from_rgba(125, 211, 252, 200)
+            },
+            Align::Far,
+        );
+        draw_text(
+            g,
+            cache,
+            v.subtitle,
+            cx + 10.0,
+            fy + 19.0,
+            col_w - 20.0,
+            15.0,
+            s,
+            7.4,
+            FontWeight::Regular,
+            Color::from_rgba(148, 163, 184, 220),
+            Align::Near,
+        );
+
+        cc.push_hit_box(cx, cy, col_w, card_h, CcAction::ApplyWidgetVariant(v.id));
+    }
+
+    let rows = filtered.len().div_ceil(2);
+    cur_y += (rows as f32) * (card_h + 10.0) + 8.0;
+
+    cc.clip_y = None;
+    g.pop_clip_rect();
+
+    let content_bottom = cur_y + vm.scroll_y;
+    let max_scroll = (content_bottom - clip_bottom).max(0.0);
+    draw_scrollbar(
         g,
-        cache,
-        cc,
-        x + 116.0,
-        y,
-        96.0,
-        30.0,
-        grid_label,
-        vm.grid_snap_px > 0,
-        vm.hovered_idx,
-        CcAction::CycleGridSnap,
+        x + gallery_w + 3.0,
+        clip_top,
+        clip_bottom - clip_top,
+        vm.scroll_y,
+        max_scroll,
+        s,
     );
+
+    // --- RIGHT PANE: Dedicated Widget Settings Inspector (Color Wheel + Eyedropper + Size) ---
+    draw_rounded_box(
+        g,
+        insp_x * s,
+        y * s,
+        insp_w * s,
+        pane_h * s,
+        14.0 * s,
+        Color::from_rgba(255, 255, 255, 8),
+        Color::from_rgba(255, 255, 255, 20),
+        1.0 * s,
+    );
+
+    let target_skin = vm.widget_category.skin_name().unwrap_or("Clock");
+    let ix = insp_x + 14.0;
+    let iw = insp_w - 28.0;
+    let mut iy = y + 14.0;
+
+    draw_text(
+        g,
+        cache,
+        &format!("{target_skin} Settings"),
+        ix,
+        iy,
+        iw,
+        20.0,
+        s,
+        11.2,
+        FontWeight::Bold,
+        Color::from_rgba(244, 247, 255, 255),
+        Align::Near,
+    );
+    iy += 24.0;
+
+    // Visibility + Click-Thru row
+    if let Some((skin_idx, skin)) = vm
+        .skins
+        .iter()
+        .enumerate()
+        .find(|(_, sk)| sk.name.eq_ignore_ascii_case(target_skin))
+    {
+        draw_text(
+            g,
+            cache,
+            "Show Widget",
+            ix,
+            iy + 3.0,
+            120.0,
+            18.0,
+            s,
+            9.0,
+            FontWeight::Regular,
+            Color::from_rgba(203, 213, 225, 235),
+            Align::Near,
+        );
+        draw_toggle_switch(
+            g,
+            cc,
+            ix + iw - 44.0,
+            iy,
+            skin.enabled,
+            CcAction::ToggleSkinEnabled(skin_idx),
+        );
+        iy += 30.0;
+
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            ix,
+            iy,
+            iw,
+            26.0,
+            if skin.click_through {
+                "Click-Through: On"
+            } else {
+                "Click-Through: Off"
+            },
+            skin.click_through,
+            vm.hovered_idx,
+            CcAction::ToggleSkinClickThrough(skin_idx),
+        );
+        iy += 36.0;
+    }
+
+    // Size selector (S | M | L | XL)
+    draw_text(
+        g,
+        cache,
+        "WIDGET SIZE",
+        ix,
+        iy,
+        iw,
+        14.0,
+        s,
+        7.6,
+        FontWeight::Bold,
+        Color::from_rgba(148, 163, 184, 215),
+        Align::Near,
+    );
+    iy += 18.0;
+    let sz_gap = 6.0;
+    let sz_w = (iw - sz_gap * 3.0) / 4.0;
+    for (i, sz) in [
+        WidgetSize::Small,
+        WidgetSize::Medium,
+        WidgetSize::Large,
+        WidgetSize::ExtraLarge,
+    ]
+    .iter()
+    .enumerate()
+    {
+        draw_pill_button(
+            g,
+            cache,
+            cc,
+            ix + (i as f32) * (sz_w + sz_gap),
+            iy,
+            sz_w,
+            26.0,
+            sz.label(),
+            vm.widget_size == *sz,
+            vm.hovered_idx,
+            CcAction::SelectWidgetSize(*sz),
+        );
+    }
+    iy += 38.0;
+
+    // Color Wheel + Eyedropper section
+    draw_text(
+        g,
+        cache,
+        "WIDGET COLOR",
+        ix,
+        iy,
+        iw - 30.0,
+        14.0,
+        s,
+        7.6,
+        FontWeight::Bold,
+        Color::from_rgba(148, 163, 184, 215),
+        Align::Near,
+    );
+    // Live selected color swatch
+    draw_rounded_box(
+        g,
+        (ix + iw - 22.0) * s,
+        (iy - 2.0) * s,
+        22.0 * s,
+        16.0 * s,
+        5.0 * s,
+        vm.selected_widget_color,
+        Color::from_rgba(255, 255, 255, 110),
+        1.0 * s,
+    );
+    iy += 20.0;
+
+    // Interactive HSV Color Wheel
+    let wheel_d = 132.0f32;
+    let wheel_x = ix + (iw - wheel_d) * 0.5;
+    let wheel_y = iy;
+    cc.color_wheel_rect = Some((wheel_x, wheel_y, wheel_d, wheel_d));
+    if let Some(wheel_img) = vm.color_wheel {
+        if let Some((bmp, bw, bh)) = g.engine.get_thumb_bitmap("cc:color_wheel", wheel_img) {
+            g.draw_bitmap_region(
+                bmp,
+                wheel_x * s,
+                wheel_y * s,
+                wheel_d * s,
+                wheel_d * s,
+                0.0,
+                0.0,
+                bw as f32,
+                bh as f32,
+                1.0,
+            );
+        }
+    }
+    iy += wheel_d + 12.0;
+
+    // Eyedropper button
     draw_pill_button(
         g,
         cache,
         cc,
-        x + 220.0,
-        y,
-        92.0,
-        30.0,
+        ix,
+        iy,
+        iw,
+        28.0,
+        if vm.eyedropper_active {
+            "Click Anywhere to Pick..."
+        } else {
+            "Eyedropper (Pick Color)"
+        },
+        vm.eyedropper_active,
+        vm.hovered_idx,
+        CcAction::StartEyedropper,
+    );
+    iy += 34.0;
+
+    // Match Wallpaper button
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        ix,
+        iy,
+        iw,
+        28.0,
+        if vm.match_wallpaper_colors {
+            "Match Wallpaper: On"
+        } else {
+            "Match Wallpaper Colors"
+        },
+        vm.match_wallpaper_colors,
+        vm.hovered_idx,
+        CcAction::ToggleMatchWallpaper,
+    );
+
+    // Bottom layout controls inside inspector
+    let foot_y = y + pane_h - 86.0;
+    draw_rounded_box(
+        g,
+        ix * s,
+        (foot_y - 10.0) * s,
+        iw * s,
+        1.0 * s,
+        0.0,
+        Color::from_rgba(255, 255, 255, 16),
+        Color::TRANSPARENT,
+        0.0,
+    );
+    let half_w = (iw - 6.0) * 0.5;
+    draw_pill_button(
+        g,
+        cache,
+        cc,
+        ix,
+        foot_y,
+        half_w,
+        26.0,
         "Auto-Align",
         false,
         vm.hovered_idx,
@@ -714,155 +1531,54 @@ fn render_widgets_tab(
         g,
         cache,
         cc,
-        x + 320.0,
-        y,
-        70.0,
-        30.0,
-        "Reload",
-        false,
+        ix + half_w + 6.0,
+        foot_y,
+        half_w,
+        26.0,
+        if vm.grid_snap_px > 0 { "Snap: On" } else { "Snap: Off" },
+        vm.grid_snap_px > 0,
         vm.hovered_idx,
-        CcAction::ReloadSkins,
+        CcAction::CycleGridSnap,
     );
     draw_pill_button(
         g,
         cache,
         cc,
-        x + 398.0,
-        y,
-        70.0,
-        30.0,
-        "Folder",
-        false,
+        ix,
+        foot_y + 32.0,
+        iw,
+        24.0,
+        if vm.global_locked {
+            "Positions Locked"
+        } else {
+            "Lock Positions"
+        },
+        vm.global_locked,
         vm.hovered_idx,
-        CcAction::OpenSkinsDir,
+        CcAction::ToggleLockAll,
+    );
+    draw_text(
+        g,
+        cache,
+        "Dragging paused while editor is open",
+        ix,
+        foot_y + 62.0,
+        iw,
+        14.0,
+        s,
+        7.2,
+        FontWeight::Regular,
+        Color::from_rgba(148, 163, 184, 175),
+        Align::Center,
     );
 
-    let clip_top = y + 38.0;
-    let clip_bottom = CC_HEIGHT as f32 - 12.0;
-    cc.clip_y = Some((clip_top, clip_bottom));
-    unsafe {
-        GdipSetClipRect(
-            g.0,
-            (x - 2.0) * s,
-            clip_top * s,
-            (w + 4.0) * s,
-            (clip_bottom - clip_top) * s,
-            COMBINE_MODE_REPLACE,
-        );
-    }
-
-    let mut cur_y = y + 42.0 - vm.scroll_y;
-    let card_h = 76.0f32;
-    for (idx, skin) in vm.skins.iter().enumerate() {
-        if cur_y + card_h > clip_top && cur_y < clip_bottom {
-            draw_rounded_box(
-                g,
-                x * s,
-                cur_y * s,
-                w * s,
-                card_h * s,
-                12.0 * s,
-                Color::from_rgba(255, 255, 255, if skin.enabled { 11 } else { 6 }),
-                Color::from_rgba(255, 255, 255, if skin.enabled { 24 } else { 12 }),
-                1.0 * s,
-            );
-            draw_text(
-                g,
-                cache,
-                &skin.name,
-                x + 14.0,
-                cur_y + 10.0,
-                210.0,
-                20.0,
-                s,
-                11.5,
-                FontWeight::Bold,
-                if skin.enabled {
-                    Color::from_rgba(244, 247, 255, 255)
-                } else {
-                    Color::from_rgba(148, 163, 184, 190)
-                },
-                Align::Near,
-            );
-            draw_text(
-                g,
-                cache,
-                &format!(
-                    "{}×{} • Update {}ms",
-                    skin.width, skin.height, skin.update_ms
-                ),
-                x + 14.0,
-                cur_y + 30.0,
-                200.0,
-                15.0,
-                s,
-                8.5,
-                FontWeight::Regular,
-                Color::from_rgba(148, 163, 184, 210),
-                Align::Near,
-            );
-
-            // Size scale pills: 85%, 100%, 115%, 130%
-            let mut px = x + 14.0;
-            for pct in [85u32, 100, 115, 130] {
-                let active = ((skin.scale * 100.0).round() as i32 - pct as i32).abs() <= 3;
-                draw_pill_button(
-                    g,
-                    cache,
-                    cc,
-                    px,
-                    cur_y + 47.0,
-                    48.0,
-                    21.0,
-                    &format!("{pct}%"),
-                    active,
-                    vm.hovered_idx,
-                    CcAction::SetSkinScale(idx, pct),
-                );
-                px += 54.0;
-            }
-
-            // Click-through pill
-            draw_pill_button(
-                g,
-                cache,
-                cc,
-                x + w - 166.0,
-                cur_y + 16.0,
-                96.0,
-                24.0,
-                "Click-Thru",
-                skin.click_through,
-                vm.hovered_idx,
-                CcAction::ToggleSkinClickThrough(idx),
-            );
-
-            // Enable/disable switch
-            draw_toggle_switch(
-                g,
-                cc,
-                x + w - 58.0,
-                cur_y + 16.0,
-                skin.enabled,
-                CcAction::ToggleSkinEnabled(idx),
-            );
-        }
-        cur_y += card_h + 10.0;
-    }
-
-    cc.clip_y = None;
-    unsafe { GdipResetClip(g.0) };
-
-    let content_bottom = cur_y + vm.scroll_y;
-    let max_scroll = (content_bottom - clip_bottom).max(0.0);
-    draw_scrollbar(g, x + w + 4.0, clip_top, clip_bottom - clip_top, vm.scroll_y, max_scroll, s);
     max_scroll
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_system_tab(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     vm: &CcViewModel<'_>,
     x: f32,
@@ -1146,8 +1862,23 @@ fn render_system_tab(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_rounded_box(
+    g: &D2dFrame<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    fill: Color,
+    stroke: Color,
+    stroke_w: f32,
+) {
+    g.draw_rounded_box(x, y, w, h, radius, fill, stroke, stroke_w);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_wallpaper_swatch(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     x: f32,
     y: f32,
     w: f32,
@@ -1189,36 +1920,14 @@ fn draw_wallpaper_swatch(
     };
 
     draw_rounded_box(g, x * s, y * s, w * s, h * s, 9.0 * s, bg, Color::TRANSPARENT, 0.0);
-    if let Some(b1) = GpBrush::solid(c1) {
-        unsafe {
-            GdipFillRectangle(
-                g.0,
-                b1.0,
-                (x + 7.0) * s,
-                (y + 12.0) * s,
-                16.0 * s,
-                16.0 * s,
-            );
-        }
-    }
-    if let Some(b2) = GpBrush::solid(c2) {
-        unsafe {
-            GdipFillRectangle(
-                g.0,
-                b2.0,
-                (x + 21.0) * s,
-                (y + 18.0) * s,
-                16.0 * s,
-                16.0 * s,
-            );
-        }
-    }
+    g.fill_rounded_rect((x + 7.0) * s, (y + 12.0) * s, 16.0 * s, 16.0 * s, 4.0 * s, c1);
+    g.fill_rounded_rect((x + 21.0) * s, (y + 18.0) * s, 16.0 * s, 16.0 * s, 4.0 * s, c2);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_toggle_row(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -1258,7 +1967,7 @@ fn draw_toggle_row(
 }
 
 fn draw_toggle_switch(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -1293,7 +2002,7 @@ fn draw_toggle_switch(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_scrollbar(
-    g: &GpGraphics,
+    g: &D2dFrame<'_>,
     x: f32,
     y: f32,
     track_h: f32,
@@ -1334,8 +2043,8 @@ fn draw_scrollbar(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_pill_button(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     cc: &mut ControlCenterWindow,
     x: f32,
     y: f32,
@@ -1391,8 +2100,8 @@ fn draw_pill_button(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_text(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     text: &str,
     x: f32,
     y: f32,
@@ -1423,8 +2132,8 @@ fn draw_text(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_text_aligned(
-    g: &GpGraphics,
-    cache: &mut RenderCache,
+    g: &mut D2dFrame<'_>,
+    cache: &str,
     text: &str,
     x: f32,
     y: f32,
@@ -1440,30 +2149,22 @@ fn draw_text_aligned(
     if text.is_empty() || color.alpha() == 0 {
         return;
     }
-    if let (Some(font), Some(sf), Some(brush)) = (
-        cache.get_font("Segoe UI", pt * 1.3333 * s, weight),
-        cache.get_format(h_align, v_align),
-        cache.get_brush(color),
-    ) {
-        let wide = to_wide(text);
-        let rect = RectF {
-            X: x * s,
-            Y: y * s,
-            Width: w * s,
-            Height: h * s,
-        };
-        unsafe {
-            GdipDrawString(
-                g.0,
-                wide.as_ptr(),
-                (wide.len() as i32) - 1,
-                font,
-                &rect,
-                sf,
-                brush,
-            );
-        }
-    }
+    let wrap = h > pt * 2.2;
+    g.draw_text(
+        text,
+        x * s,
+        y * s,
+        w * s,
+        h * s,
+        cache,
+        pt * 1.3333 * s,
+        weight,
+        color,
+        h_align,
+        v_align,
+        0.0,
+        wrap,
+    );
 }
 
 #[cfg(test)]
@@ -1489,6 +2190,7 @@ mod tests {
             drag_offset: POINT::default(),
             tracking_leave: false,
             clip_y: None,
+            color_wheel_rect: None,
         }
     }
 
@@ -1550,10 +2252,12 @@ mod tests {
             "loop.mp4".to_string(),
         ];
 
-        // 1. Wallpapers tab
-        cc.tab = CcTab::Wallpapers;
-        let vm_wp = CcViewModel {
-            tab: CcTab::Wallpapers,
+        let empty_thumbs: HashMap<String, Arc<ThumbImage>> = HashMap::new();
+        let empty_variants: HashMap<String, String> = HashMap::new();
+        // 0. Looks tab
+        cc.tab = CcTab::Looks;
+        let vm_looks = CcViewModel {
+            tab: CcTab::Looks,
             scroll_y: 0.0,
             hovered_idx: None,
             peeking: false,
@@ -1568,11 +2272,34 @@ mod tests {
             wp_pause_reason: PauseReason::None,
             wp_error: None,
             wp_files: &wp_files,
+            wp_thumbs: &empty_thumbs,
+            active_look: Some("frosted-glass"),
+            active_font: "Plus Jakarta Sans",
+            widget_category: WidgetCategory::Clock,
+            widget_size: WidgetSize::Medium,
+            widget_tag: StyleTag::All,
+            active_variants: &empty_variants,
+            widget_previews: &empty_thumbs,
+            color_wheel: None,
+            selected_widget_color: Color::from_rgba(125, 211, 252, 255),
+            eyedropper_active: false,
+            match_wallpaper_colors: false,
             logon_task_enabled: true,
             reg_startup_enabled: false,
             hotkey_failures: &[],
             update_status: &UpdateStatus::Idle,
         };
+        render_control_center(&mut cc, &vm_looks, &mut cache);
+        assert!(cc.hit_boxes.iter().any(|h| h.action == CcAction::ApplyLook(0)));
+        assert!(cc
+            .hit_boxes
+            .iter()
+            .any(|h| h.action == CcAction::ApplyFont("Outfit".to_string())));
+
+        // 1. Wallpapers tab
+        cc.tab = CcTab::Wallpapers;
+        let mut vm_wp = vm_looks.clone();
+        vm_wp.tab = CcTab::Wallpapers;
         render_control_center(&mut cc, &vm_wp, &mut cache);
         assert!(cc.hit_boxes.iter().any(|h| h.action == CcAction::Close));
         assert!(cc
@@ -1614,11 +2341,15 @@ mod tests {
         assert!(cc
             .hit_boxes
             .iter()
-            .any(|h| h.action == CcAction::SetSkinScale(1, 115)));
+            .any(|h| h.action == CcAction::SelectWidgetSize(WidgetSize::Large)));
         assert!(cc
             .hit_boxes
             .iter()
-            .any(|h| h.action == CcAction::ToggleSkinClickThrough(1)));
+            .any(|h| h.action == CcAction::SelectWidgetTag(StyleTag::Cyber)));
+        assert!(cc
+            .hit_boxes
+            .iter()
+            .any(|h| h.action == CcAction::ApplyWidgetVariant("clock-zen")));
 
         // 3. System tab
         cc.tab = CcTab::System;
@@ -1650,6 +2381,8 @@ mod tests {
             ..Default::default()
         };
         let wp_files: Vec<String> = (0..12).map(|i| format!("w{i}.hlsl")).collect();
+        let empty_thumbs: HashMap<String, Arc<ThumbImage>> = HashMap::new();
+        let empty_variants: HashMap<String, String> = HashMap::new();
         let vm = CcViewModel {
             tab: CcTab::Wallpapers,
             scroll_y: 85.0,
@@ -1666,6 +2399,18 @@ mod tests {
             wp_pause_reason: PauseReason::None,
             wp_error: None,
             wp_files: &wp_files,
+            wp_thumbs: &empty_thumbs,
+            active_look: None,
+            active_font: "Segoe UI",
+            widget_category: WidgetCategory::All,
+            widget_size: WidgetSize::Medium,
+            widget_tag: StyleTag::All,
+            active_variants: &empty_variants,
+            widget_previews: &empty_thumbs,
+            color_wheel: None,
+            selected_widget_color: Color::from_rgba(125, 211, 252, 255),
+            eyedropper_active: false,
+            match_wallpaper_colors: false,
             logon_task_enabled: false,
             reg_startup_enabled: false,
             hotkey_failures: &[],

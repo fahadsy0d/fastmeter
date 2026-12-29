@@ -22,6 +22,7 @@ const DEVPROP_TYPE_STRING: u32 = 0x0012;
 /// Background device & Bluetooth battery scanner so PnP/CFGMGR32 queries never stall UI ticks.
 pub struct DeviceWatcher {
     devices: Arc<Mutex<Vec<ConnectedDevice>>>,
+    want_active: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -29,12 +30,20 @@ pub struct DeviceWatcher {
 impl DeviceWatcher {
     pub fn start() -> Self {
         let devices = Arc::new(Mutex::new(Vec::new()));
+        let want_active = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
         let d_arc = Arc::clone(&devices);
+        let w_arc = Arc::clone(&want_active);
         let s_arc = Arc::clone(&stop);
 
         let thread = std::thread::spawn(move || {
             while !s_arc.load(Ordering::Relaxed) {
+                if !w_arc.load(Ordering::Acquire) {
+                    if !w_arc.load(Ordering::Acquire) && !s_arc.load(Ordering::Acquire) {
+                        std::thread::park();
+                    }
+                    continue;
+                }
                 let scanned = scan_connected_devices();
                 if let Ok(mut g) = d_arc.lock() {
                     *g = scanned;
@@ -48,8 +57,18 @@ impl DeviceWatcher {
 
         Self {
             devices,
+            want_active,
             stop,
             thread: Some(thread),
+        }
+    }
+
+    pub fn set_active(&self, active: bool) {
+        let prev = self.want_active.swap(active, Ordering::AcqRel);
+        if active && !prev {
+            if let Some(ref h) = self.thread {
+                h.thread().unpark();
+            }
         }
     }
 
